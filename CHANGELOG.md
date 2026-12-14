@@ -5,6 +5,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
 ### Added
 - **Pictorial**, a third process beside Colour and B&W (decision P9, design 0005), for
   the look of Pictorialism: photographs made to look made by hand. **Camera**: blue-
@@ -520,7 +522,8 @@ first (github.com/catskinroyale/bnw-darkroom).
   workflow views with hover help, push/pull in stops, grain from format and enlargement,
   1:1 detail view, full-resolution TIFF export.
 
-[Unreleased]: https://github.com/catskinroyale/film-darkroom/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/catskinroyale/film-darkroom/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/catskinroyale/film-darkroom/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/catskinroyale/film-darkroom/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/catskinroyale/film-darkroom/releases/tag/v0.1.0
 [BW Darkroom 0.11.1]: https://github.com/catskinroyale/bnw-darkroom/compare/v0.11.0...v0.11.1
