@@ -1,10 +1,12 @@
 //! The Develop panel's process sections. Black and white (`mono`): Film, Development,
 //! Film compression, Grain and Print. Colour (`colour`): Film, Film compression, Light,
-//! Grain and Print. Film compression is shared (here), and so is the Image section before
-//! the film (`image_panel`).
+//! Grain and Print. Pictorial (`pictorial`): Camera, Negative, Print and Hand work. Film
+//! compression is shared (here), and so is the Image section before the film
+//! (`image_panel`).
 
 pub mod colour;
 pub mod mono;
+pub mod pictorial;
 
 use eframe::egui::{self, Pos2, Sense, Stroke, Vec2};
 use fd_profiles::{CompressionSpec, ModelSummary, Style};
@@ -43,10 +45,13 @@ fn spec<'a>(
     }
 }
 
-/// Section and expandable-row keys of both processes (for "Edit…", which opens them all).
+/// Section and expandable-row keys of every process (for "Edit…", which opens them all).
 pub fn section_keys() -> Vec<&'static str> {
     let mut keys: Vec<&'static str> = mono::SECTION_KEYS.to_vec();
-    for k in colour::SECTION_KEYS {
+    for k in colour::SECTION_KEYS
+        .into_iter()
+        .chain(pictorial::SECTION_KEYS)
+    {
         if !keys.contains(&k) {
             keys.push(k);
         }
@@ -59,34 +64,53 @@ pub fn sections(ui: &mut egui::Ui, draft: &mut Style, summary: Option<&ModelSumm
     match draft {
         Style::Mono(s) => {
             let summary = summary.and_then(ModelSummary::as_mono);
-            widgets::section(ui, "film", "Film", true, |ui| mono::film_section(ui, s));
-            widgets::section(ui, "development", "Development", true, |ui| {
-                mono::development_section(ui, s, summary)
+            widgets::section_with_info(ui, "film", "Film", true, |ui, info| {
+                mono::film_section(ui, s, info)
             });
-            widgets::section(ui, "compression", "Film compression", false, |ui| {
-                compression_section(ui, &mut s.compression, false)
+            widgets::section_with_info(ui, "development", "Development", true, |ui, info| {
+                mono::development_section(ui, s, summary, info)
             });
-            widgets::section(ui, "grain", "Grain", false, |ui| {
-                mono::grain_section(ui, s, summary)
+            widgets::section_with_info(ui, "compression", "Film compression", false, |ui, info| {
+                compression_section(ui, &mut s.compression, false, info)
             });
-            widgets::section(ui, "print", "Print", false, |ui| mono::print_section(ui, s));
+            widgets::section_with_info(ui, "grain", "Grain", false, |ui, info| {
+                mono::grain_section(ui, s, summary, info)
+            });
+            widgets::section_with_info(ui, "print", "Print", false, |ui, info| {
+                mono::print_section(ui, s, info)
+            });
         }
         Style::Colour(s) => {
             let summary = summary.and_then(ModelSummary::as_colour);
-            widgets::section(ui, "film", "Film", true, |ui| {
-                colour::film_section(ui, s, summary)
+            widgets::section_with_info(ui, "film", "Film", true, |ui, info| {
+                colour::film_section(ui, s, summary, info)
             });
-            widgets::section(ui, "compression", "Film compression", false, |ui| {
-                compression_section(ui, &mut s.compression, true)
+            widgets::section_with_info(ui, "compression", "Film compression", false, |ui, info| {
+                compression_section(ui, &mut s.compression, true, info)
             });
-            widgets::section(ui, "light", "Light", false, |ui| {
-                colour::light_section(ui, s)
+            widgets::section_with_info(ui, "light", "Light", false, |ui, info| {
+                colour::light_section(ui, s, info)
             });
-            widgets::section(ui, "grain", "Grain", false, |ui| {
-                colour::grain_section(ui, s, summary)
+            widgets::section_with_info(ui, "grain", "Grain", false, |ui, info| {
+                colour::grain_section(ui, s, summary, info)
             });
-            widgets::section(ui, "print", "Print", true, |ui| {
-                colour::print_section(ui, s)
+            widgets::section_with_info(ui, "print", "Print", true, |ui, info| {
+                colour::print_section(ui, s, info)
+            });
+        }
+        Style::Pictorial(s) => {
+            let summary = summary.and_then(ModelSummary::as_pictorial);
+            widgets::section_with_info(ui, "camera", "Camera", true, |ui, info| {
+                pictorial::camera_section(ui, s, summary, info)
+            });
+            widgets::section_with_info(ui, "negative", "Negative", false, |ui, info| {
+                pictorial::negative_section(ui, s, summary, info)
+            });
+            widgets::section_with_info(ui, "print", "Print", true, |ui, info| {
+                pictorial::print_section(ui, s, summary, info)
+            });
+            widgets::section_with_info(ui, "handwork", "Hand work", true, |ui, info| {
+                pictorial::handwork_section(ui, s, info)
             });
         }
     }
@@ -94,67 +118,68 @@ pub fn sections(ui: &mut egui::Ui, draft: &mut Style, summary: Option<&ModelSumm
 
 /// Film compression: the highlights rolled off before the film (both processes; colour
 /// density only for colour).
-pub fn compression_section(ui: &mut egui::Ui, c: &mut CompressionSpec, colour: bool) {
-    widgets::note(
-        ui,
-        "Rolls highlights off towards the mid-tones, as film does.",
-        help::COMPRESSION,
-    );
-    let on = c.impact > 0.0;
-    widgets::slider(
-        ui,
-        &spec(
-            "compression.impact",
-            "Impact",
-            help::IMPACT,
-            (0.0, 100.0, 0.0, 1.0),
-            0,
-            "",
-        ),
-        &mut c.impact,
-        true,
-    );
-    widgets::slider(
-        ui,
-        &spec(
-            "compression.tonal_range",
-            "Tonal range",
-            help::TONAL_RANGE,
-            (0.0, 100.0, 50.0, 1.0),
-            0,
-            "",
-        ),
-        &mut c.tonal_range,
-        on,
-    );
-    widgets::slider(
-        ui,
-        &spec(
-            "compression.white_point",
-            "White point",
-            help::WHITE_POINT,
-            (50.0, 120.0, 100.0, 1.0),
-            0,
-            "",
-        ),
-        &mut c.white_point,
-        on,
-    );
-    if colour {
-        widgets::slider(
-            ui,
-            &spec(
-                "compression.colour_density",
-                "Colour density",
-                help::COLOUR_DENSITY,
-                (0.0, 100.0, 100.0, 1.0),
-                0,
-                "",
-            ),
-            &mut c.colour_density,
-            on,
-        );
+pub fn compression_section(ui: &mut egui::Ui, c: &mut CompressionSpec, colour: bool, info: bool) {
+    if info {
+        widgets::info_pane(ui, |ui| {
+            let state = if c.impact > 0.0 {
+                format!("On · impact {:.0}", c.impact)
+            } else {
+                "Off".into()
+            };
+            widgets::info_row(ui, "Compression", state);
+            if c.impact > 0.0 {
+                widgets::info_row(ui, "Tonal range", format!("{:.0}", c.tonal_range));
+                widgets::info_row(ui, "White point", format!("{:.0}", c.white_point));
+                if colour {
+                    widgets::info_row(ui, "Colour density", format!("{:.0}", c.colour_density));
+                }
+            }
+            widgets::info_text(ui, help::COMPRESSION.replace('\n', " "));
+        });
     }
+    let on = c.impact > 0.0;
+    let impact = spec(
+        "compression.impact",
+        "Impact",
+        help::IMPACT,
+        (0.0, 100.0, 0.0, 1.0),
+        0,
+        "",
+    );
+    let tonal_range = spec(
+        "compression.tonal_range",
+        "Tonal range",
+        help::TONAL_RANGE,
+        (0.0, 100.0, 50.0, 1.0),
+        0,
+        "",
+    );
+    let white_point = spec(
+        "compression.white_point",
+        "White point",
+        help::WHITE_POINT,
+        (50.0, 120.0, 100.0, 1.0),
+        0,
+        "",
+    );
+    let colour_density = spec(
+        "compression.colour_density",
+        "Colour density",
+        help::COLOUR_DENSITY,
+        (0.0, 100.0, 100.0, 1.0),
+        0,
+        "",
+    );
+    let mut controls = vec![
+        (&impact, &mut c.impact, true),
+        (&tonal_range, &mut c.tonal_range, on),
+        (&white_point, &mut c.white_point, on),
+    ];
+    if colour {
+        controls.push((&colour_density, &mut c.colour_density, on));
+    }
+    let n = controls.len();
+    widgets::controls(ui, &mut controls, n);
     inset(ui, |ui| compression_plot(ui, &c.compression()));
 }
 

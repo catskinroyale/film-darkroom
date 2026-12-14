@@ -1,0 +1,11 @@
+[package]
+name = "pictorial-print"
+description = "Pictorialist printing: plate sensitivity, soft-focus lenses, negatives made for the print, hand-made print processes (platinum, gum, salt, cyanotype, bromoil, gravure), papers and hand work."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+fd-core = { path = "../fd-core" }
+rayon.workspace = true

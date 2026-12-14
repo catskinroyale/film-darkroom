@@ -2,13 +2,14 @@
 
 Working notes for AI-assisted sessions on Film Darkroom. Read alongside `README.md`, the
 user guide (`docs/USER_GUIDE.md`), the designs (`docs/design/`: 0001 and 0002 black and
-white, 0003 colour, 0004 the combined app) and the decision log (`docs/decisions.md`;
+white, 0003 colour, 0004 the combined app, 0005 pictorial) and the decision log (`docs/decisions.md`;
 record product and scope decisions there).
 
 ## What this is
 
-A Rust film emulation engine with two processes, black and white (`mono`) and colour, and
-a desktop app (`film-darkroom`, macOS and Windows) that switches between them. It combines BW Darkroom
+A Rust film emulation engine with three processes, black and white (`mono`), colour and
+pictorial, and a desktop app (`film-darkroom`, macOS and Windows) that switches between
+them. It combines BW Darkroom
 (github.com/catskinroyale/bnw-darkroom, released to 0.11.1, whose history this repo
 continues) and Colour Darkroom (github.com/catskinroyale/colour-darkroom, unreleased,
 merged in). Decision P7, design 0004.
@@ -20,6 +21,11 @@ merged in). Decision P7, design 0004.
 - **Colour:** scene → layer exposure → light effects → curves → interlayer → grain →
   printer lights → print → dyes. Every film and print stock is **illustrative**
   (`crates/colour-film/src/stock.rs`).
+- **Pictorial:** plate → soft-focus lens → negative made for the print → print diffusion
+  and burning → the process's curve(s) (gum in coats) → image colour → the working's
+  marks, paper texture, coated border. Every plate, process, working and paper is
+  **illustrative** (`crates/pictorial-print/src/stock.rs`); practice and presets in
+  `docs/research/pictorialist-presets.md` (partly sourced: sites named, URLs to record).
 
 Say so, never invent data, and label approximations.
 
@@ -39,8 +45,9 @@ styles (`bw-darkroom/styles.json`, `colour-darkroom/styles.json`) and sidecars (
 | `crates/mono-negative` | Exposure, development, adjacency, grain; `times.rs` reads `data/development/times.csv`; `fitted.rs` Level-2 calibrations from `data/calibrations/`; `combination()` prefers fitted over illustrative |
 | `crates/mono-darkroom` | Printing: measured paper grade family (`data/papers/`) |
 | `crates/colour-film` | `stock.rs` (film and print stocks), `lib.rs` (expose, develop, print, render) |
-| `crates/fd-profiles` | `mono` and `colour` style modules (the two apps' profiles, unchanged) and `lib.rs`: `Style = Mono \| Colour` (tag `"process"`), `render`, `render_region`, `ModelSummary`, `ExportRecord`, `NameParts`, `CompressionSpec`, `builtin_styles` |
-| `apps/fd-desktop` | egui app: `app.rs` (state, panels, process switch), `workflow/{mod,mono,colour}.rs` (Develop sections), `image_panel.rs`, `source.rs` (sidecars), `styles.rs` (store + first-launch import), `worker.rs`, `export.rs`, `widgets.rs` + `theme.rs` (LightCraft-derived UI) |
+| `crates/pictorial-print` | `stock.rs` (plates, print processes, image colours, papers), `lib.rs` (`Print`: negative fitted to the process, timing, curves; `render`) |
+| `crates/fd-profiles` | `mono`, `colour` and `pictorial` style modules and `lib.rs`: `Style = Mono \| Colour \| Pictorial` (tag `"process"`; `Process::ALL`, `key()`), `render`, `render_region`, `ModelSummary`, `ExportRecord`, `NameParts`, `CompressionSpec`, `builtin_styles` |
+| `apps/fd-desktop` | egui app: `app.rs` (state, panels, process switch), `workflow/{mod,mono,colour,pictorial}.rs` (Develop sections), `image_panel.rs`, `source.rs` (sidecars), `styles.rs` (store + first-launch import), `worker.rs`, `export.rs`, `widgets.rs` + `theme.rs` (LightCraft-derived UI) |
 | `apps/fd-cli` | `film styles`, `film render`, `film sheet`, `film variations` |
 
 Everything except `fd-core` is Apache-2.0. `theme.rs`, `widgets.rs` and `folders.rs` adapt
@@ -100,7 +107,20 @@ Colour (design 0003):
 - **Halation and bloom act on light** before the log (C2). Halos are red-orange.
 - Stock looks are `look_points`, switchable ("Film's lab look"), never baked into curves.
 
-Both:
+Pictorial (design 0005):
+
+- **The negative is made for the print** (Q2): its contrast fills the process's exposure
+  scale; the Contrast control is relative to that.
+- **Plate exposure changes character, not brightness** (Q3): the print is timed for grey.
+- **The lens glows in light, diffusion spreads in print light**: highlights bleed into
+  shadows with the lens, shadows into highlights with print diffusion.
+- **Textures are keyed on millimetres of the print** (Q4), octaves under ~2 px faded.
+- No film grain or film compression in this process (Q7).
+- **Hand work follows recorded practice** (Q8): brushed gum only lifts, mostly highlights
+  and mid-tones, at most the top 0.8 density, cross-hatched and grain-led; marks never
+  follow forms (that would need masks).
+
+Shared:
 
 - **Grain** is keyed on **full-frame pixel coordinates**, so 1:1 detail crops match the
   export; `GrainAdjust` (size, amount, roughness) defaults to the film's own grain.
@@ -126,7 +146,7 @@ Both:
 
 `FILM_DARKROOM_SCREENSHOT=<png>` renders, saves a screenshot and quits; test runs never
 save settings or touch the network. Options (prefix `FILM_DARKROOM_SCREENSHOT_`):
-`PROCESS=mono|colour`, `FRESH=1` (default layout), `THEME=dark|light`,
+`PROCESS=mono|colour|pictorial`, `FRESH=1` (default layout), `THEME=dark|light`,
 `VIEW=develop|styles`, `EDIT=1` (open all sections), `CLOSE=image,film`,
 `DETAIL=x,y,zoom`, `GRAIN=amount,size,roughness`, `THEN_PUSH=stops`,
 `COMPARE=side|original`, `ZOOM=x,y` (main view at 100 %), `SHOW=bitmaps,jpegs`, `STYLEMENU=index`, `ABOUT=1`, `EXPORT=1`,

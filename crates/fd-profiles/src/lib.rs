@@ -1,13 +1,16 @@
-//! Styles for both processes, and the render entry points the desktop app and the CLI use.
+//! Styles for every process, and the render entry points the desktop app and the CLI use.
 //!
-//! A [`Style`] is either a black-and-white recipe ([`mono::Style`]: film, developer,
-//! development, paper) or a colour one ([`colour::Style`]: film stock, push, light, print
-//! stock). Each process keeps its own engine and settings; this layer only dispatches.
-//! Serialised, a style carries `"process": "mono"` or `"process": "colour"`; files written
-//! by BW Darkroom or Colour Darkroom have no tag and are read with [`Style::from_json`].
+//! A [`Style`] is a black-and-white recipe ([`mono::Style`]: film, developer, development,
+//! paper), a colour one ([`colour::Style`]: film stock, push, light, print stock) or a
+//! pictorialist one ([`pictorial::Style`]: plate, soft-focus lens, hand-made print process,
+//! paper, hand work). Each process keeps its own engine and settings; this layer only
+//! dispatches. Serialised, a style carries `"process": "mono"`, `"colour"` or
+//! `"pictorial"`; files written by BW Darkroom or Colour Darkroom have no tag and are read
+//! with [`Style::from_json`].
 
 pub mod colour;
 pub mod mono;
+pub mod pictorial;
 
 use fd_core::{Plane, SceneImage};
 use serde::{Deserialize, Serialize};
@@ -57,14 +60,32 @@ impl CompressionSpec {
 pub enum Process {
     Mono,
     Colour,
+    Pictorial,
 }
 
 impl Process {
+    /// Every process, in the order the app's switch shows them.
+    pub const ALL: [Process; 3] = [Process::Colour, Process::Mono, Process::Pictorial];
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Mono => "Black and white",
             Self::Colour => "Colour",
+            Self::Pictorial => "Pictorial",
         }
+    }
+
+    /// The tag styles of this process carry, and the name settings use.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Mono => "mono",
+            Self::Colour => "colour",
+            Self::Pictorial => "pictorial",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.key() == key)
     }
 }
 
@@ -74,14 +95,23 @@ pub enum StyleError {
     Mono(#[from] mono::StyleError),
     #[error(transparent)]
     Colour(#[from] colour::StyleError),
+    #[error(transparent)]
+    Pictorial(#[from] pictorial::StyleError),
 }
 
-/// A complete recipe for either process.
+/// A complete recipe for one process.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "process", rename_all = "lowercase")]
 pub enum Style {
     Mono(mono::Style),
     Colour(colour::Style),
+    Pictorial(pictorial::Style),
+}
+
+impl From<pictorial::Style> for Style {
+    fn from(s: pictorial::Style) -> Self {
+        Self::Pictorial(s)
+    }
 }
 
 impl From<mono::Style> for Style {
@@ -120,6 +150,7 @@ impl Style {
         match self {
             Self::Mono(_) => Process::Mono,
             Self::Colour(_) => Process::Colour,
+            Self::Pictorial(_) => Process::Pictorial,
         }
     }
 
@@ -127,6 +158,7 @@ impl Style {
         match self {
             Self::Mono(s) => &s.name,
             Self::Colour(s) => &s.name,
+            Self::Pictorial(s) => &s.name,
         }
     }
 
@@ -134,22 +166,25 @@ impl Style {
         match self {
             Self::Mono(s) => s.name = name.into(),
             Self::Colour(s) => s.name = name.into(),
+            Self::Pictorial(s) => s.name = name.into(),
         }
     }
 
-    /// Film stock id.
+    /// Film stock id (the plate, for pictorial styles).
     pub fn film(&self) -> &str {
         match self {
             Self::Mono(s) => &s.film,
             Self::Colour(s) => &s.film,
+            Self::Pictorial(s) => &s.plate,
         }
     }
 
-    /// The film's display name.
+    /// The film's (or plate's) display name.
     pub fn film_label(&self) -> String {
         match self {
             Self::Mono(s) => mono::film_label(&s.film),
             Self::Colour(s) => colour::film_label(&s.film),
+            Self::Pictorial(s) => pictorial::plate_label(&s.plate),
         }
     }
 
@@ -158,6 +193,7 @@ impl Style {
         match self {
             Self::Mono(s) => s.frame_width_mm(),
             Self::Colour(s) => s.frame_width_mm(),
+            Self::Pictorial(s) => s.frame_width_mm(),
         }
     }
 
@@ -166,20 +202,28 @@ impl Style {
         match self {
             Self::Mono(s) => s.is_available(),
             Self::Colour(s) => s.film_stock().is_ok() && s.print_stock().is_ok(),
+            Self::Pictorial(s) => s.is_available(),
         }
     }
 
     pub fn as_mono(&self) -> Option<&mono::Style> {
         match self {
             Self::Mono(s) => Some(s),
-            Self::Colour(_) => None,
+            _ => None,
         }
     }
 
     pub fn as_colour(&self) -> Option<&colour::Style> {
         match self {
             Self::Colour(s) => Some(s),
-            Self::Mono(_) => None,
+            _ => None,
+        }
+    }
+
+    pub fn as_pictorial(&self) -> Option<&pictorial::Style> {
+        match self {
+            Self::Pictorial(s) => Some(s),
+            _ => None,
         }
     }
 
@@ -187,6 +231,7 @@ impl Style {
         Ok(match self {
             Self::Mono(s) => ModelSummary::Mono(s.model_summary()?),
             Self::Colour(s) => ModelSummary::Colour(s.model_summary()?),
+            Self::Pictorial(s) => ModelSummary::Pictorial(s.model_summary()?),
         })
     }
 }
@@ -195,11 +240,12 @@ impl Style {
 #[derive(Clone, Debug, PartialEq)]
 pub struct NameParts {
     pub film: String,
-    /// Developer and dilution; for colour, the chemistry (C-41, ECN-2, E-6).
+    /// Developer and dilution; for colour, the chemistry (C-41, ECN-2, E-6); for
+    /// pictorial, the print process.
     pub developer: String,
-    /// Exposure index the film was developed for (box speed × push).
+    /// Exposure index the film was developed for (box speed × push); a plate's rough speed.
     pub ei: f64,
-    /// Paper (black and white), print stock or scan, or "slide".
+    /// Paper (black and white, pictorial), print stock or scan, or "slide".
     pub print: String,
     /// What an edited style is called in file names: its film and process.
     pub edited: String,
@@ -247,6 +293,16 @@ impl Style {
                     print,
                 }
             }
+            Self::Pictorial(s) => {
+                let process = pictorial::process_label(&s.print);
+                NameParts {
+                    edited: format!("{process} {}", pictorial::paper_label(&s.paper)),
+                    film: pictorial::plate_label(&s.plate),
+                    ei: s.plate_spec().map_or(0.0, |p| p.ei),
+                    print: pictorial::paper_label(&s.paper),
+                    developer: process,
+                }
+            }
         }
     }
 }
@@ -255,6 +311,7 @@ impl Style {
 pub enum ModelSummary {
     Mono(mono::ModelSummary),
     Colour(colour::ModelSummary),
+    Pictorial(pictorial::ModelSummary),
 }
 
 impl ModelSummary {
@@ -262,6 +319,7 @@ impl ModelSummary {
         match self {
             Self::Mono(m) => &m.film_name,
             Self::Colour(m) => m.film_name,
+            Self::Pictorial(m) => &m.plate_name,
         }
     }
 
@@ -269,28 +327,37 @@ impl ModelSummary {
         match self {
             Self::Mono(m) => m.calibration_level.label(),
             Self::Colour(m) => m.level.label(),
+            Self::Pictorial(m) => m.level.label(),
         }
     }
 
     pub fn as_mono(&self) -> Option<&mono::ModelSummary> {
         match self {
             Self::Mono(m) => Some(m),
-            Self::Colour(_) => None,
+            _ => None,
         }
     }
 
     pub fn as_colour(&self) -> Option<&colour::ModelSummary> {
         match self {
             Self::Colour(m) => Some(m),
-            Self::Mono(_) => None,
+            _ => None,
+        }
+    }
+
+    pub fn as_pictorial(&self) -> Option<&pictorial::ModelSummary> {
+        match self {
+            Self::Pictorial(m) => Some(m),
+            _ => None,
         }
     }
 }
 
-/// A rendered image: a black-and-white print, or a colour print or slide.
+/// A rendered image: a black-and-white print, a colour print or slide, or a pictorial print.
 pub enum Rendered {
     Mono(mono::Rendered),
     Colour(colour::Rendered),
+    Pictorial(pictorial::Rendered),
 }
 
 /// Display-linear output, 1.0 = paper (or screen) white.
@@ -305,6 +372,7 @@ impl Rendered {
         match self {
             Self::Mono(r) => Output::Grey(r.print),
             Self::Colour(r) => Output::Rgb(r.image),
+            Self::Pictorial(r) => Output::Rgb(r.image),
         }
     }
 
@@ -312,7 +380,7 @@ impl Rendered {
     pub fn warnings(&self) -> Vec<String> {
         match self {
             Self::Mono(r) => r.negative.warnings.clone(),
-            Self::Colour(_) => Vec::new(),
+            Self::Colour(_) | Self::Pictorial(_) => Vec::new(),
         }
     }
 }
@@ -326,6 +394,7 @@ pub fn render(
     Ok(match style {
         Style::Mono(s) => Rendered::Mono(mono::render(scene, s, frame_width_mm)?),
         Style::Colour(s) => Rendered::Colour(colour::render(scene, s, frame_width_mm)?),
+        Style::Pictorial(s) => Rendered::Pictorial(pictorial::render(scene, s, frame_width_mm)?),
     })
 }
 
@@ -342,6 +411,13 @@ pub fn render_region(
     Ok(match style {
         Style::Mono(s) => Rendered::Mono(mono::render_region(scene, s, crop_width_mm, origin)?),
         Style::Colour(s) => Rendered::Colour(colour::render_region(
+            scene,
+            s,
+            crop_width_mm,
+            origin,
+            frame,
+        )?),
+        Style::Pictorial(s) => Rendered::Pictorial(pictorial::render_region(
             scene,
             s,
             crop_width_mm,
@@ -389,6 +465,11 @@ impl<'a> ExportRecord<'a> {
                 None,
                 "Film and print stock parameters are illustrative, not fitted to manufacturer data.",
             ),
+            Style::Pictorial(_) => (
+                None,
+                "Plate, print process and paper parameters are illustrative interpretations of \
+                 historical processes, not measurements.",
+            ),
         };
         Self {
             engine_version: env!("CARGO_PKG_VERSION"),
@@ -409,12 +490,17 @@ impl<'a> ExportRecord<'a> {
     }
 }
 
-/// Every built-in style: black and white first, then colour.
+/// Every built-in style: black and white first, then colour, then pictorial.
 pub fn builtin_styles() -> Vec<Style> {
     mono::builtin_styles()
         .into_iter()
         .map(Style::Mono)
         .chain(colour::builtin_styles().into_iter().map(Style::Colour))
+        .chain(
+            pictorial::builtin_styles()
+                .into_iter()
+                .map(Style::Pictorial),
+        )
         .collect()
 }
 
@@ -432,17 +518,15 @@ mod tests {
         assert_eq!(names.len(), n, "duplicate built-in style names");
         assert!(styles.iter().any(|s| s.process() == Process::Mono));
         assert!(styles.iter().any(|s| s.process() == Process::Colour));
+        assert!(styles.iter().any(|s| s.process() == Process::Pictorial));
     }
 
     #[test]
     fn styles_round_trip_with_their_process() {
         for style in builtin_styles() {
             let json = serde_json::to_string(&style).unwrap();
-            let tag = match style.process() {
-                Process::Mono => "\"process\":\"mono\"",
-                Process::Colour => "\"process\":\"colour\"",
-            };
-            assert!(json.contains(tag), "{json}");
+            let tag = format!("\"process\":\"{}\"", style.process().key());
+            assert!(json.contains(&tag), "{json}");
             assert_eq!(Style::from_json(&json).unwrap(), style);
         }
     }
@@ -519,7 +603,7 @@ mod tests {
     }
 
     #[test]
-    fn renders_both_processes() {
+    fn renders_every_process() {
         let scene = SceneImage::Rgb {
             r: Plane::filled(64, 48, 0.18).unwrap(),
             g: Plane::filled(64, 48, 0.18).unwrap(),
@@ -528,11 +612,14 @@ mod tests {
         for style in [
             Style::Mono(mono::builtin_styles().remove(0)),
             Style::Colour(colour::builtin_styles().remove(0)),
+            Style::Pictorial(pictorial::builtin_styles().remove(0)),
         ] {
             let out = render(&scene, &style, 36.0).unwrap().into_output();
             match (style.process(), out) {
                 (Process::Mono, Output::Grey(p)) => assert_eq!(p.width(), 64),
-                (Process::Colour, Output::Rgb(rgb)) => assert_eq!(rgb[0].height(), 48),
+                (Process::Colour | Process::Pictorial, Output::Rgb(rgb)) => {
+                    assert_eq!(rgb[0].height(), 48)
+                }
                 _ => panic!("wrong output kind"),
             }
         }

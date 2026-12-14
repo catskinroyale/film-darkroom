@@ -46,6 +46,12 @@ pub struct Tokens {
     /// Icons of the selected tool.
     pub pick: Color32,
     pub caution: Color32,
+    /// Neon lamps (radio buttons): the lit colour, the unlit glass and its rim, and how
+    /// strong the halo is.
+    pub neon: Color32,
+    pub lamp_glass: Color32,
+    pub lamp_rim: Color32,
+    pub glow: f32,
 }
 
 const fn rgb(v: u32) -> Color32 {
@@ -75,6 +81,10 @@ const CHARCOAL: Tokens = Tokens {
     accent: rgb(0x0165dd),
     pick: rgb(0xf0f0f0),
     caution: rgb(0xe3a83c),
+    neon: rgb(0x3d8eff),
+    lamp_glass: rgb(0x161616),
+    lamp_rim: rgb(0x3b4656),
+    glow: 1.0,
 };
 
 /// LightCraft's Silver theme.
@@ -100,6 +110,10 @@ const SILVER: Tokens = Tokens {
     accent: rgb(0x0a62d0),
     pick: rgb(0x2a2a2a),
     caution: rgb(0xb0761a),
+    neon: rgb(0x0a62d0),
+    lamp_glass: rgb(0xc2c2c2),
+    lamp_rim: rgb(0x8c8c8c),
+    glow: 1.8,
 };
 
 impl Tokens {

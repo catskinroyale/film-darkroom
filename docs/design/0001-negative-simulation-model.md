@@ -215,6 +215,13 @@ D(h, τ) = D_b + D_f(τ) + D∞(h) · G(h, τ)
 
 G(h, τ)  = 1 − exp( −τ / τc(h) )
 τc(h)    = τc0 · (1 + κ · D∞(h) / D_ref)          (κ = 0 for normal development)
+```
+
+> **Changed by D13 (design 0002 §9, 2026-11-13):** compensation now caps development where
+> the negative is dense, `G = 1 − exp(−τ_e/τc0)` with `τ_e = τ / (1 + κ·D∞(h)·τ/τc0)`, so a
+> long stand levels off in the highlights instead of reaching full density.
+
+```
 D_f(τ)   = f0 + f1 · τ                           (fog growth)
 ```
 

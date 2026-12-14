@@ -6,7 +6,7 @@ use eframe::egui::{self, Color32, Pos2, Sense, Stroke, Vec2};
 use fd_profiles::mono::TimeOrigin;
 use fd_profiles::mono::{AgitationSpec, GrainSpec, ModelSummary, Style};
 
-use crate::widgets::{self, Icon, Segment, SliderSpec, inset};
+use crate::widgets::{self, Segment, SliderSpec, inset};
 
 mod help {
     pub const FILM: &str = "The emulsion. It sets how colours turn into greys, the shape of the tone curve, sharpness and grain.";
@@ -26,7 +26,7 @@ mod help {
     pub const GRAIN_READOUT: &str = "Diffuse RMS granularity at this enlargement (Kodak's measure).\nAround 10 looks smooth; above 25 looks gritty.";
     pub const EI: &str = "Exposure index the film is developed for: picks the published time. The film is still exposed\nat box speed, because your photo is already exposed; use Exposure comp. to under- or over-expose it.";
     pub const EV: &str = "Under- or over-exposes the film in stops, like the camera's exposure compensation.\nWith a push, a negative value gives the classic underexposed push: empty shadows.";
-    pub const TIME: &str = "Development time. 'Published' follows the time table for this film, developer and EI;\nuntick it to set your own. Longer development raises contrast and grain.";
+    pub const TIME: &str = "Development time. 'Published' follows the time table for this film, developer and EI\n(lengthened for semi-stand and stand, so mid-grey reaches normal density); choose 'Your own' to set it.\nLonger development raises contrast and grain.";
     pub const TEMP: &str = "Developer temperature. Warmer developer works faster: more density and contrast for the same time.";
     pub const AGITATION: &str = "How often the tank is agitated. Less agitation gives stronger edge effects and compresses highlights.";
     pub const GRADE: &str = "Contrast filter on variable-contrast paper: −1 is softest, 2 is normal, 5 is Kodak's 5+.\nThe curves are Kodak's published ones for each filter; half grades blend the two either side.";
@@ -236,11 +236,9 @@ fn randomise_grain(s: &mut Style) {
 }
 
 /// Section and expandable-row keys, in panel order (for "Edit…", which opens them all).
-pub const SECTION_KEYS: [&str; 8] = [
+pub const SECTION_KEYS: [&str; 6] = [
     "film",
     "development",
-    "development.details",
-    "development.curve",
     "compression",
     "grain",
     "print",
@@ -278,7 +276,20 @@ fn film_label(id: &str) -> String {
 }
 
 /// Film: stock, format and enlargement.
-pub fn film_section(ui: &mut egui::Ui, s: &mut Style) {
+pub fn film_section(ui: &mut egui::Ui, s: &mut Style, info: bool) {
+    if info {
+        widgets::info_pane(ui, |ui| {
+            widgets::info_row(ui, "Film", film_label(&s.film));
+            if let Some((_, _, about)) = FILMS.iter().find(|(id, ..)| *id == s.film) {
+                widgets::info_text(ui, *about);
+            }
+            let format = FORMATS
+                .iter()
+                .find(|(_, mm, _)| (s.format_mm - mm).abs() < 0.5)
+                .map_or_else(|| format!("{:.0} mm", s.format_mm), |f| f.0.to_string());
+            widgets::info_row(ui, "Format", format!("{format} · enlarged {:.1}×", s.crop));
+        });
+    }
     let current = film_label(&s.film);
     let mut chosen = None;
     widgets::dropdown(ui, "film", "Film", &current, help::FILM, |ui| {
@@ -297,9 +308,6 @@ pub fn film_section(ui: &mut egui::Ui, s: &mut Style) {
     {
         change_film(s, id);
     }
-    if let Some((_, _, about)) = FILMS.iter().find(|(id, ..)| *id == s.film) {
-        widgets::note(ui, *about, "");
-    }
     widgets::subtitle(ui, "Format", help::FORMAT);
     let formats: Vec<Segment> = FORMATS
         .iter()
@@ -310,7 +318,7 @@ pub fn film_section(ui: &mut egui::Ui, s: &mut Style) {
             help,
         })
         .collect();
-    if let Some(i) = widgets::segmented(ui, &formats, 3) {
+    if let Some(i) = widgets::choice(ui, &formats, 3) {
         s.format_mm = FORMATS[i].1;
     }
     widgets::slider(
@@ -329,7 +337,15 @@ pub fn film_section(ui: &mut egui::Ui, s: &mut Style) {
 }
 
 /// Development: developer, dilution, push/pull; details and the curve in expandable rows.
-pub fn development_section(ui: &mut egui::Ui, s: &mut Style, summary: Option<&ModelSummary>) {
+pub fn development_section(
+    ui: &mut egui::Ui,
+    s: &mut Style,
+    summary: Option<&ModelSummary>,
+    info: bool,
+) {
+    if info {
+        development_info(ui, s, summary);
+    }
     let (family, dilution) = {
         let (f, d) = fd_profiles::mono::split_developer(&s.developer);
         (f.to_string(), d.to_string())
@@ -386,7 +402,7 @@ pub fn development_section(ui: &mut egui::Ui, s: &mut Style, summary: Option<&Mo
                 help: dilution_help(fam, d),
             })
             .collect();
-        if let Some(i) = widgets::segmented(ui, &segments, 4) {
+        if let Some(i) = widgets::choice(ui, &segments, 4) {
             change_developer(s, format!("{fam}-{}", dilutions[i]));
         }
     }
@@ -419,21 +435,11 @@ pub fn development_section(ui: &mut egui::Ui, s: &mut Style, summary: Option<&Mo
             help,
         })
         .collect();
-    if let Some(i) = widgets::segmented(ui, &segments, 3) {
+    if let Some(i) = widgets::choice(ui, &segments, 3) {
         s.set_push_stops(PUSHES[i].1);
     }
-    if let Some(m) = summary {
-        widgets::note(
-            ui,
-            format!(
-                "Develop {:.1} min at {:.0} °C · {}",
-                m.time_min,
-                s.development.temperature_c,
-                origin_label(m.time_origin)
-            ),
-            help::TIME,
-        );
-    } else {
+    // The time is in the information pane; a missing one stays in view, as a warning.
+    if summary.is_none() {
         widgets::note(
             ui,
             "No published development time for this film and developer.",
@@ -442,22 +448,15 @@ pub fn development_section(ui: &mut egui::Ui, s: &mut Style, summary: Option<&Mo
     }
     ui.add_space(4.0);
 
-    widgets::flyout(
+    widgets::subsection(
         ui,
-        "development.details",
         "Development details",
         "EI, exposure compensation, time, temperature and agitation",
-        Icon::Dial,
         |ui| development_details(ui, s),
     );
-    widgets::flyout(
-        ui,
-        "development.curve",
-        "Characteristic curve",
-        help::CURVE,
-        Icon::Curve,
-        |ui| inset(ui, |ui| model_panel(ui, summary)),
-    );
+    widgets::subsection(ui, "Characteristic curve", help::CURVE, |ui| {
+        inset(ui, |ui| model_panel(ui, summary))
+    });
 }
 
 fn development_details(ui: &mut egui::Ui, s: &mut Style) {
@@ -473,7 +472,6 @@ fn development_details(ui: &mut egui::Ui, s: &mut Style) {
             " EI",
         )
     };
-    widgets::slider(ui, &ei, &mut s.exposure_index, true);
     let ev = SliderSpec {
         signed: true,
         ..spec(
@@ -485,7 +483,14 @@ fn development_details(ui: &mut egui::Ui, s: &mut Style) {
             " EV",
         )
     };
-    widgets::slider(ui, &ev, &mut s.ev_compensation, true);
+    widgets::controls(
+        ui,
+        &mut [
+            (&ei, &mut s.exposure_index, true),
+            (&ev, &mut s.ev_compensation, true),
+        ],
+        2,
+    );
 
     widgets::subtitle(ui, "Time", help::TIME);
     let published = s.development.time_min.is_none();
@@ -503,7 +508,7 @@ fn development_details(ui: &mut egui::Ui, s: &mut Style) {
             help: "Set the development time yourself.",
         },
     ];
-    match widgets::segmented(ui, &options, 2) {
+    match widgets::choice(ui, &options, 2) {
         Some(0) => s.development.time_min = None,
         Some(_) if published => s.development.time_min = Some(s.processing().time_min),
         _ => {}
@@ -520,23 +525,27 @@ fn development_details(ui: &mut egui::Ui, s: &mut Style) {
             " min",
         )
     };
+    let temperature = spec(
+        "dev.temp",
+        "Temperature",
+        help::TEMP,
+        (16.0, 28.0, 20.0, 0.5),
+        1,
+        " °C",
+    );
     let mut t = s.processing().time_min;
-    if widgets::slider(ui, &time, &mut t, !published) {
+    let before = t;
+    widgets::controls(
+        ui,
+        &mut [
+            (&time, &mut t, !published),
+            (&temperature, &mut s.development.temperature_c, true),
+        ],
+        2,
+    );
+    if t != before {
         s.development.time_min = Some(t);
     }
-    widgets::slider(
-        ui,
-        &spec(
-            "dev.temp",
-            "Temperature",
-            help::TEMP,
-            (16.0, 28.0, 20.0, 0.5),
-            1,
-            " °C",
-        ),
-        &mut s.development.temperature_c,
-        true,
-    );
 
     widgets::subtitle(ui, "Agitation", help::AGITATION);
     let choices = [
@@ -558,12 +567,12 @@ fn development_details(ui: &mut egui::Ui, s: &mut Style) {
         (
             AgitationSpec::SemiStand { mid_agitations: 1 },
             "Semi-stand",
-            "One agitation halfway: strong compensation and edge effects.",
+            "One agitation halfway: strong compensation and edge effects. The published time is lengthened for it.",
         ),
         (
             AgitationSpec::Stand,
             "Stand",
-            "No agitation after the start: strongest compensation and edges; set a long time.",
+            "No agitation after the start: strongest compensation and edges, more grain. The published time is lengthened for it.",
         ),
     ];
     let segments: Vec<Segment> = choices
@@ -575,13 +584,38 @@ fn development_details(ui: &mut egui::Ui, s: &mut Style) {
             help,
         })
         .collect();
-    if let Some(i) = widgets::segmented(ui, &segments, 3) {
+    if let Some(i) = widgets::choice(ui, &segments, 3) {
         s.development.agitation = choices[i].0;
     }
 }
 
 /// Grain: size, amount and roughness relative to the film's own grain.
-pub fn grain_section(ui: &mut egui::Ui, s: &mut Style, summary: Option<&ModelSummary>) {
+pub fn grain_section(ui: &mut egui::Ui, s: &mut Style, summary: Option<&ModelSummary>, info: bool) {
+    if info {
+        widgets::info_pane(ui, |ui| {
+            if let Some(m) = summary {
+                widgets::info_row(
+                    ui,
+                    "At print",
+                    format!("{} ({:.0})", m.grain.describe(), m.grain.at_print),
+                );
+            }
+            let source = if s.grain.is_film_grain() {
+                "The film's own grain".to_string()
+            } else {
+                format!(
+                    "Adjusted: size {:.2}×, amount {:.2}×, roughness {:+.0}",
+                    s.grain.size,
+                    s.grain.amount,
+                    s.grain.roughness * 100.0
+                )
+            };
+            widgets::info_row(ui, "Grain", source);
+            widgets::info_row(ui, "Pattern", format!("No. {}", s.seed));
+            widgets::info_text(ui, help::GRAIN_READOUT.replace('\n', " "));
+            widgets::info_text(ui, "Press D and click the image to judge grain at 1:1.");
+        });
+    }
     let size = SliderSpec {
         log: true,
         ..spec(
@@ -593,19 +627,13 @@ pub fn grain_section(ui: &mut egui::Ui, s: &mut Style, summary: Option<&ModelSum
             "×",
         )
     };
-    widgets::slider(ui, &size, &mut s.grain.size, true);
-    widgets::slider(
-        ui,
-        &spec(
-            "grain.amount",
-            "Amount",
-            help::GRAIN_AMOUNT,
-            (0.0, 3.0, 1.0, 0.01),
-            2,
-            "×",
-        ),
-        &mut s.grain.amount,
-        true,
+    let amount = spec(
+        "grain.amount",
+        "Amount",
+        help::GRAIN_AMOUNT,
+        (0.0, 3.0, 1.0, 0.01),
+        2,
+        "×",
     );
     let mut rough = s.grain.roughness * 100.0;
     let roughness = SliderSpec {
@@ -619,94 +647,232 @@ pub fn grain_section(ui: &mut egui::Ui, s: &mut Style, summary: Option<&ModelSum
             "",
         )
     };
-    if widgets::slider(ui, &roughness, &mut rough, true) {
+    let rough_before = rough;
+    if widgets::dials(ui.ctx()) {
+        // The three dials at the left; the switch and push buttons in a column at the right.
+        inset(ui, |ui| {
+            let side = 104.0;
+            let dials_w = ui.available_width() - side - 8.0;
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui(egui::vec2(dials_w, 0.0), |ui| {
+                    widgets::dial_columns(
+                        ui,
+                        &mut [
+                            (&size, &mut s.grain.size, true),
+                            (&amount, &mut s.grain.amount, true),
+                            (&roughness, &mut rough, true),
+                        ],
+                    );
+                });
+                ui.add_space(8.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 5.0;
+                    grain_buttons_column(ui, s, side);
+                });
+            });
+        });
+    } else {
+        widgets::controls(
+            ui,
+            &mut [
+                (&size, &mut s.grain.size, true),
+                (&amount, &mut s.grain.amount, true),
+                (&roughness, &mut rough, true),
+            ],
+            3,
+        );
+        inset(ui, |ui| {
+            ui.horizontal(|ui| {
+                if widgets::text_button(ui, "Film's grain", false, !s.grain.is_film_grain())
+                    .on_hover_text(help::FILM_GRAIN)
+                    .clicked()
+                {
+                    s.grain = GrainSpec::default();
+                }
+                if widgets::text_button(ui, "Randomise", false, true)
+                    .on_hover_text(help::RANDOMISE)
+                    .clicked()
+                {
+                    randomise_grain(s);
+                }
+                if widgets::text_button(ui, "New pattern", false, true)
+                    .on_hover_text(help::NEW_PATTERN)
+                    .clicked()
+                {
+                    s.seed = s.seed.wrapping_add(1);
+                }
+            });
+        });
+    }
+    if rough != rough_before {
         s.grain.roughness = rough / 100.0;
     }
-    inset(ui, |ui| {
-        ui.horizontal(|ui| {
-            if widgets::text_button(ui, "Film's grain", false, !s.grain.is_film_grain())
-                .on_hover_text(help::FILM_GRAIN)
-                .clicked()
-            {
-                s.grain = GrainSpec::default();
+}
+
+/// With dials: Film's grain as an on/off switch, then Randomise and New pattern as neon
+/// push buttons. Switching the film's grain on remembers your own grain; switching it off
+/// brings that back.
+fn grain_buttons_column(ui: &mut egui::Ui, s: &mut Style, w: f32) {
+    let kept_id = egui::Id::unique("fd-own-grain-mono");
+    let kept: Option<GrainSpec> = ui.data(|d| d.get_temp(kept_id));
+    let film = s.grain.is_film_grain();
+    let help = if film {
+        "On: the film's own grain. Switch off to go back to your own grain settings."
+    } else {
+        help::FILM_GRAIN
+    };
+    if widgets::neon_switch(ui, "Film's grain", film, w, !film || kept.is_some())
+        .on_hover_text(help)
+        .clicked()
+    {
+        if film {
+            if let Some(own) = kept {
+                s.grain = own;
             }
-            if widgets::text_button(ui, "Randomise", false, true)
-                .on_hover_text(help::RANDOMISE)
-                .clicked()
-            {
-                randomise_grain(s);
-            }
-            if widgets::text_button(ui, "New pattern", false, true)
-                .on_hover_text(help::NEW_PATTERN)
-                .clicked()
-            {
-                s.seed = s.seed.wrapping_add(1);
-            }
-        });
-    });
-    ui.add_space(6.0);
-    if let Some(m) = summary {
-        let adjusted = if s.grain.is_film_grain() {
-            ""
         } else {
-            " · adjusted from the film"
-        };
-        widgets::note(
-            ui,
-            format!(
-                "Grain at print: {} ({:.0}){adjusted}",
-                m.grain.describe(),
-                m.grain.at_print
-            ),
-            help::GRAIN_READOUT,
-        );
+            ui.data_mut(|d| d.insert_temp(kept_id, s.grain));
+            s.grain = GrainSpec::default();
+        }
     }
-    widgets::note(ui, "Press D and click the image to judge grain at 1:1.", "");
+    if widgets::neon_button(ui, "Randomise", w, true)
+        .on_hover_text(help::RANDOMISE)
+        .clicked()
+    {
+        randomise_grain(s);
+    }
+    if widgets::neon_button(ui, "New pattern", w, true)
+        .on_hover_text(help::NEW_PATTERN)
+        .clicked()
+    {
+        s.seed = s.seed.wrapping_add(1);
+    }
+}
+
+/// The Development section's information: developer, how it is developed, and the model.
+fn development_info(ui: &mut egui::Ui, s: &Style, summary: Option<&ModelSummary>) {
+    let (family, dilution) = fd_profiles::mono::split_developer(&s.developer);
+    widgets::info_pane(ui, |ui| {
+        let mut developer = fd_profiles::mono::developer_family_label(family).to_string();
+        if !dilution.is_empty() {
+            developer = format!(
+                "{developer} · {}",
+                fd_profiles::mono::dilution_label(family, dilution)
+            );
+        }
+        widgets::info_row(ui, "Developer", developer);
+        let push = PUSHES
+            .iter()
+            .find(|(_, stops)| (s.push_stops() - stops).abs() < 0.17)
+            .map_or_else(
+                || format!("{:+.1} stops", s.push_stops()),
+                |p| p.0.to_string(),
+            );
+        widgets::info_row(
+            ui,
+            "Processing",
+            format!(
+                "{push} · EI {:.0} · exposure {:+.2} EV",
+                s.exposure_index, s.ev_compensation
+            ),
+        );
+        match summary {
+            Some(m) => {
+                widgets::info_row(
+                    ui,
+                    "Time",
+                    format!(
+                        "{:.1} min at {:.0} °C · {}",
+                        m.time_min,
+                        s.development.temperature_c,
+                        origin_label(m.time_origin)
+                    ),
+                );
+                if let Some(iso) = m.iso {
+                    widgets::info_row(ui, "Model speed", format!("ISO {:.0}", iso.speed));
+                }
+                widgets::info_row(ui, "Calibration", m.calibration_level.label());
+            }
+            None => widgets::info_text(
+                ui,
+                "No published development time for this film and developer.",
+            ),
+        }
+        widgets::info_text(ui, help::DEVELOPER);
+    });
 }
 
 /// Print: paper grade and enlarger exposure.
-pub fn print_section(ui: &mut egui::Ui, s: &mut Style) {
+pub fn print_section(ui: &mut egui::Ui, s: &mut Style, info: bool) {
     let papers = fd_profiles::mono::papers();
     let current = papers
         .iter()
         .find(|(id, _)| *id == s.print.paper)
         .unwrap_or(&papers[0])
         .1;
+    if info {
+        let paper = fd_profiles::mono::paper_readout(&s.print.paper, s.print.grade);
+        widgets::info_pane(ui, |ui| {
+            widgets::info_row(ui, "Paper", current);
+            widgets::info_row(
+                ui,
+                "Grade",
+                format!("{:.1} · ISO R{:.0}", s.print.grade, paper.iso_range),
+            );
+            widgets::info_row(
+                ui,
+                "Exposure",
+                format!("{:+.2} stops", s.print.exposure_stops),
+            );
+            let flash = if s.print.preflash > 0.0 {
+                format!("{:.0}%", s.print.preflash * 100.0)
+            } else {
+                "None".into()
+            };
+            widgets::info_row(ui, "Preflash", flash);
+            widgets::info_row(ui, "Calibration", paper.level.label());
+            widgets::info_text(
+                ui,
+                "Printed for the shadows: zone I prints at the density normal development gives it.",
+            );
+        });
+    }
     let mut chosen = None;
-    widgets::dropdown(ui, "paper", "Paper", current, help::PAPER, |ui| {
-        for (id, name) in &papers {
-            let selected = fd_profiles::mono::paper_readout(&s.print.paper, 2.0).name == *name;
-            if ui.add(egui::Button::selectable(selected, *name)).clicked() {
-                chosen = Some(*id);
-            }
+    if widgets::dials(ui.ctx()) {
+        widgets::subtitle(ui, "Paper", help::PAPER);
+        let options: Vec<Segment> = papers
+            .iter()
+            .map(|(_, name)| Segment {
+                label: name,
+                selected: *name == current,
+                enabled: true,
+                help: help::PAPER,
+            })
+            .collect();
+        if let Some(i) = widgets::neon_radios(ui, &options, 1) {
+            chosen = Some(papers[i].0);
         }
-    });
+    } else {
+        widgets::dropdown(ui, "paper", "Paper", current, help::PAPER, |ui| {
+            for (id, name) in &papers {
+                let selected = fd_profiles::mono::paper_readout(&s.print.paper, 2.0).name == *name;
+                if ui.add(egui::Button::selectable(selected, *name)).clicked() {
+                    chosen = Some(*id);
+                }
+            }
+        });
+    }
     if let Some(id) = chosen {
         s.print.paper = id.to_string();
     }
     let paper = fd_profiles::mono::paper_readout(&s.print.paper, s.print.grade);
     let (lo, hi) = paper.grade_range;
-    widgets::slider(
-        ui,
-        &spec(
-            "print.grade",
-            "Paper grade",
-            help::GRADE,
-            (lo, hi, 2.0, 0.5),
-            1,
-            "",
-        ),
-        &mut s.print.grade,
-        true,
-    );
-    widgets::note(
-        ui,
-        format!(
-            "ISO R{:.0} at this grade · {}",
-            paper.iso_range,
-            paper.level.label()
-        ),
-        help::PAPER,
+    let grade = spec(
+        "print.grade",
+        "Paper grade",
+        help::GRADE,
+        (lo, hi, 2.0, 0.5),
+        1,
+        "",
     );
     let exposure = SliderSpec {
         signed: true,
@@ -719,8 +885,8 @@ pub fn print_section(ui: &mut egui::Ui, s: &mut Style) {
             " stops",
         )
     };
-    widgets::slider(ui, &exposure, &mut s.print.exposure_stops, true);
     let mut flash = s.print.preflash * 100.0;
+    let flash_before = flash;
     let preflash = spec(
         "print.preflash",
         "Preflash",
@@ -729,7 +895,16 @@ pub fn print_section(ui: &mut egui::Ui, s: &mut Style) {
         0,
         "%",
     );
-    if widgets::slider(ui, &preflash, &mut flash, true) {
+    widgets::controls(
+        ui,
+        &mut [
+            (&grade, &mut s.print.grade, true),
+            (&exposure, &mut s.print.exposure_stops, true),
+            (&preflash, &mut flash, true),
+        ],
+        3,
+    );
+    if flash != flash_before {
         s.print.preflash = flash / 100.0;
     }
 }
@@ -741,22 +916,26 @@ fn model_panel(ui: &mut egui::Ui, summary: Option<&ModelSummary>) {
         );
         return;
     };
-    ui.label(egui::RichText::new("Negative · characteristic curve").strong())
-        .on_hover_text(help::CURVE);
     curve_plot(ui, summary);
-    egui::Grid::new("model").num_columns(2).spacing([12.0, 2.0]).show(ui, |ui| {
-        ui.label("Development").on_hover_text(help::TIME);
-        ui.label(format!("{:.2} min · {}", summary.time_min, origin_label(summary.time_origin)));
-        ui.end_row();
-        ui.label("Model ISO speed")
-            .on_hover_text("The film speed the model gives under these conditions (ISO 6 method).");
-        ui.label(summary.iso.map_or("—".into(), |i| format!("{:.0}", i.speed)));
-        ui.end_row();
-        ui.label("Calibration")
-            .on_hover_text("How the film and developer parameters were obtained. Illustrative means not yet fitted to data.");
-        ui.label(summary.calibration_level.label());
-        ui.end_row();
-    });
+    // Rows that wrap: a long time origin ("estimated (push/pull rule of thumb)") used to
+    // widen the drawer.
+    widgets::info_row(
+        ui,
+        "Development",
+        format!(
+            "{:.2} min · {}",
+            summary.time_min,
+            origin_label(summary.time_origin)
+        ),
+    );
+    widgets::info_row(
+        ui,
+        "Model speed",
+        summary
+            .iso
+            .map_or("—".into(), |i| format!("ISO {:.0}", i.speed)),
+    );
+    widgets::info_row(ui, "Calibration", summary.calibration_level.label());
     for w in &summary.warnings {
         ui.colored_label(ui.visuals().warn_fg_color, format!("Warning: {w}"));
     }

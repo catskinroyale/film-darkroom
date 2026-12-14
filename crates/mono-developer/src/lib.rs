@@ -3,11 +3,18 @@
 //! The development-growth model:
 //!
 //! ```text
-//! D_net(h, τ) = D_f(τ) + D∞(h') · (1 − exp(−τ / τc(h')))
+//! D_net(h, τ) = D_f(τ) + D∞(h') · (1 − exp(−τ_e(h') / τc0))
 //! h'          = h + s · ln(τ / τ_ref)
-//! τc(h)       = τc0 · (1 + κ · D∞(h))
+//! τ_e(h)      = τ / (1 + κ · D∞(h) · τ / τc0)
 //! τ           = t · exp(α (T − 20 °C)) · r_A(agitation)
 //! ```
+//!
+//! `τ_e` is compensation by local exhaustion (κ > 0 only with less agitation than the
+//! reference, semi-stand and stand): where the negative is dense the developer next to it
+//! is used up and development levels off, at `τc0 / (κ D∞)`, however long the film stands,
+//! while thin shadows keep developing. (Earlier versions slowed dense areas instead, with
+//! `τc = τc0 (1 + κ D∞)`, so a long stand still blocked the highlights.) With κ = 0 both
+//! forms are the plain growth law.
 //!
 //! `s` is the speed gain with development (design 0002): longer development moves the
 //! curve to lower exposure, as every published Tri-X family shows in its toe.
@@ -162,8 +169,12 @@ impl DevelopmentCalibration {
     /// Net density above base (including fog) at log exposure `h`.
     pub fn net_density(&self, h: f64, s: &DevelopmentState) -> f64 {
         let d_inf = self.d_inf.eval(h + s.speed_shift_log_h).max(0.0);
-        let tau_c = self.tau_c0_min * (1.0 + s.kappa * d_inf);
-        s.fog + d_inf * (1.0 - (-s.tau_min / tau_c).exp())
+        let tau_e = if s.kappa > 0.0 {
+            s.tau_min / (1.0 + s.kappa * d_inf * s.tau_min / self.tau_c0_min)
+        } else {
+            s.tau_min
+        };
+        s.fog + d_inf * (1.0 - (-tau_e / self.tau_c0_min).exp())
     }
 
     /// Conditions outside the range backed by the calibration's data.
@@ -264,6 +275,28 @@ mod tests {
         assert!(!c.warnings(&warm).iter().any(|w| w.contains("temperature")));
         warm.temperature_c = 30.0;
         assert!(c.warnings(&warm).iter().any(|w| w.contains("temperature")));
+    }
+
+    #[test]
+    fn long_stand_levels_off_dense_areas_but_keeps_developing_shadows() {
+        let c = calibration();
+        let stand = |t: f64| {
+            c.resolve(&ProcessingConditions {
+                agitation: Agitation::Stand,
+                ..conditions(t)
+            })
+        };
+        let (dense, thin) = (0.5, -2.5);
+        let full = |h: f64| c.d_inf.eval(h);
+        let (short, long) = (stand(30.0), stand(300.0));
+        // Shadows reach full development; dense areas stay well short of it, exhausted.
+        assert!(c.net_density(thin, &long) - long.fog > 0.95 * full(thin));
+        assert!(c.net_density(dense, &long) - long.fog < 0.8 * full(dense));
+        // Ten times the time adds little in the dense areas.
+        // (Image density only: fog grows with time whatever the agitation.)
+        let image = |s: &DevelopmentState| c.net_density(dense, s) - s.fog;
+        let gain = image(&long) - image(&short);
+        assert!(gain < 0.25 * image(&short), "gain {gain:.2}");
     }
 
     #[test]

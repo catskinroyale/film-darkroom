@@ -233,7 +233,59 @@ Polymax II at grade 2, a 100% flash takes print densities 0.08 → 0.28, 0.3 →
 paper reaches only the threshold. Split-grade printing is not modelled: it needs each
 emulsion component's response to each filter, which the datasheets do not give.
 
-## 9. Follow-ups
+## 9. Stand and semi-stand development (decision D13, 2026-11-13)
+
+Underexposed film given stand or semi-stand development printed as a flat mid-grey,
+shadows and highlights alike. Three faults combined:
+
+1. **Time.** "Published" took the time table's time, which assumes small-tank agitation
+   every 30 s, whatever the agitation. With less agitation development is slower, so the
+   negative came out thin and flat. Real stand development runs several times the normal
+   time in dilute developer (45–60 min is typical for Rodinal 1+100).
+2. **Print exposure (§7).** "Normal development", whose zone I density the printer holds,
+   was resolved with the style's own agitation. With stand it was itself underdeveloped,
+   so the printer lifted the black point to grey.
+3. **Compensation.** `τc = τc0 (1 + κ D∞)` only *slowed* development where the negative is
+   dense: given a long stand the highlights still reached full density and blocked.
+
+D13 changes:
+
+- With less agitation than 30 s and the published time, the time is lengthened until the
+  metered mid-grey reaches the density the published time gives with 30 s agitation
+  (`mono::Style::processing`), to the quarter-minute. The longer time brings its effects:
+  more grain (grain area grows with τ) and, on films whose curve moves with development
+  (D12), more shadow speed. A time set by hand is used as it is.
+- The printer's normal development is the published time with 30 s agitation.
+- Compensation is local exhaustion that caps development where the negative is dense:
+
+  ```
+  D(h, τ) = D_f(τ) + D∞(h') · (1 − e^(−τ_e(h') / τc0))
+  τ_e(h)  = τ / (1 + κ · D∞(h) · τ / τc0)
+  ```
+
+  Dense areas level off at `τ_e → τc0 / (κ D∞)` however long the film stands; thin
+  shadows (small `D∞`) keep developing. With κ = 0 (agitation at or above the reference)
+  this is the plain growth law, so normally agitated renders are bit-identical.
+- The illustrative developers' `κ_stand` values are halved: the cap is stronger than the
+  old slowing at long times, and at their full value a 60-minute Rodinal 1+100 stand
+  printed its highlights grey (0.36 reflectance). Chosen by the user over keeping κ.
+
+Effect, Tri-X in Rodinal 1+100, print reflectance from zone 0 to IX: the built-in
+60-minute stand prints 0.02 … 0.22 (mid-grey) … 0.69, against 0.02 … 0.21 … 0.91 with 30 s
+agitation at the published time: lifted shadows and lower mid-tones, held highlights,
+lower overall contrast. Two stops under, stand at the solved time lifts zones III–IV and
+holds the highlights. The two presets with 60-second agitation (Inspired by Ansel Adams,
+Edward Weston) compensate a little less than before: zone VIII prints 0.88 against 0.75
+(Adams) and 0.77 against 0.67 (Weston). Tests: `crates/fd-profiles/tests/stand.rs`,
+`mono_developer::tests::long_stand_levels_off_dense_areas_but_keeps_developing_shadows`.
+
+**Still illustrative.** κ, the agitation rate and the edge effects are Level 1: no
+published data gives stand-development curves. Sources describing the practice are
+practitioners' accounts (compensation, edge effects, more visible grain, 45–60 min in
+very dilute developer). Illustrative calibrations keep `s = 0` (D12), so for them a longer
+stand gives no extra shadow *speed*, only the compensation.
+
+## 10. Follow-ups
 
 - Kodak's other families in F-4017/F-4043 (T-MAX Developer, T-MAX RS) if those developers
   are added; XTOL from the CI lines.

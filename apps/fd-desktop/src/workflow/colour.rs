@@ -5,7 +5,7 @@
 use eframe::egui::{self, Color32, Pos2, Sense, Stroke, Vec2};
 use fd_profiles::colour::{FilmKind, GrainSpec, ModelSummary, Style};
 
-use crate::widgets::{self, Icon, Segment, SliderSpec, inset};
+use crate::widgets::{self, Segment, SliderSpec, inset};
 
 mod help {
     pub const FILM: &str = "The film stock. It sets colour rendering, contrast, latitude, grain and halation.\nNegative films are printed or scanned (see Print); slide films are viewed directly.";
@@ -109,16 +109,7 @@ fn randomise_grain(s: &mut Style) {
 }
 
 /// Section and expandable-row keys, in panel order (for "Edit…", which opens them all).
-pub const SECTION_KEYS: [&str; 8] = [
-    "film",
-    "film.details",
-    "film.curve",
-    "compression",
-    "light",
-    "grain",
-    "print",
-    "image",
-];
+pub const SECTION_KEYS: [&str; 6] = ["film", "compression", "light", "grain", "print", "image"];
 
 fn spec<'a>(
     id: &'a str,
@@ -144,7 +135,10 @@ fn spec<'a>(
 }
 
 /// Film: stock, format, enlargement and processing; details and curves in flyouts.
-pub fn film_section(ui: &mut egui::Ui, s: &mut Style, summary: Option<&ModelSummary>) {
+pub fn film_section(ui: &mut egui::Ui, s: &mut Style, summary: Option<&ModelSummary>, info: bool) {
+    if info {
+        film_info(ui, s, summary);
+    }
     let films = films();
     let current = fd_profiles::colour::film_label(&s.film);
     let mut chosen = None;
@@ -167,17 +161,6 @@ pub fn film_section(ui: &mut egui::Ui, s: &mut Style, summary: Option<&ModelSumm
     if let Some(id) = chosen {
         s.film = id.to_string();
     }
-    if let Some((_, _, about, kind)) = films.iter().find(|(id, ..)| *id == s.film) {
-        let kind = match kind {
-            FilmKind::Negative => "Colour negative",
-            FilmKind::Reversal => "Slide film",
-        };
-        widgets::note(
-            ui,
-            format!("{kind}. {}", about.lines().next().unwrap_or("")),
-            about,
-        );
-    }
     widgets::subtitle(ui, "Format", help::FORMAT);
     let formats: Vec<Segment> = FORMATS
         .iter()
@@ -188,7 +171,7 @@ pub fn film_section(ui: &mut egui::Ui, s: &mut Style, summary: Option<&ModelSumm
             help,
         })
         .collect();
-    if let Some(i) = widgets::segmented(ui, &formats, 3) {
+    if let Some(i) = widgets::choice(ui, &formats, 3) {
         s.format_mm = FORMATS[i].1;
     }
     widgets::slider(
@@ -215,7 +198,7 @@ pub fn film_section(ui: &mut egui::Ui, s: &mut Style, summary: Option<&ModelSumm
             help: help::PUSH,
         })
         .collect();
-    if let Some(i) = widgets::segmented(ui, &segments, 3) {
+    if let Some(i) = widgets::choice(ui, &segments, 3) {
         s.push = PUSHES[i].1;
     }
     let ev = SliderSpec {
@@ -232,55 +215,66 @@ pub fn film_section(ui: &mut egui::Ui, s: &mut Style, summary: Option<&ModelSumm
     widgets::slider(ui, &ev, &mut s.ev_compensation, true);
     ui.add_space(4.0);
 
-    widgets::flyout(
+    widgets::subsection(
         ui,
-        "film.details",
         "Colour layers",
         "Interlayer effect: how strongly the dye layers hold each other back",
-        Icon::Dial,
         |ui| {
-            widgets::slider(
-                ui,
-                &spec(
-                    "film.interlayer",
-                    "Interlayer",
-                    help::INTERLAYER,
-                    (0.0, 2.5, 1.0, 0.05),
-                    2,
-                    "×",
-                ),
-                &mut s.interlayer,
-                true,
+            let interlayer = spec(
+                "film.interlayer",
+                "Interlayer",
+                help::INTERLAYER,
+                (0.0, 2.5, 1.0, 0.05),
+                2,
+                "×",
             );
+            widgets::controls(ui, &mut [(&interlayer, &mut s.interlayer, true)], 1);
         },
     );
-    widgets::flyout(
-        ui,
-        "film.curve",
-        "Characteristic curves",
-        help::CURVES,
-        Icon::Curve,
-        |ui| inset(ui, |ui| model_panel(ui, summary)),
-    );
+    widgets::subsection(ui, "Characteristic curves", help::CURVES, |ui| {
+        inset(ui, |ui| model_panel(ui, summary))
+    });
 }
 
 /// Light: halation, bloom and vignette.
-pub fn light_section(ui: &mut egui::Ui, s: &mut Style) {
+pub fn light_section(ui: &mut egui::Ui, s: &mut Style, info: bool) {
     let l = &mut s.light;
-    widgets::slider(
-        ui,
-        &spec(
-            "light.halation",
-            "Halation",
-            help::HALATION,
-            (0.0, 4.0, 1.0, 0.05),
-            2,
-            "×",
-        ),
-        &mut l.halation,
-        true,
+    if info {
+        widgets::info_pane(ui, |ui| {
+            let halation = if l.halation > 0.0 {
+                format!("{:.2}× · size {:.2}×", l.halation, l.halation_size)
+            } else {
+                "Off".into()
+            };
+            widgets::info_row(ui, "Halation", halation);
+            let bloom = if l.bloom > 0.0 {
+                format!(
+                    "{:.0}% · size {:.1}%",
+                    l.bloom * 100.0,
+                    l.bloom_size * 100.0
+                )
+            } else {
+                "Off".into()
+            };
+            widgets::info_row(ui, "Bloom", bloom);
+            let vignette = if l.vignette > 0.0 {
+                format!("{:.2} stops", l.vignette)
+            } else {
+                "None".into()
+            };
+            widgets::info_row(ui, "Vignette", vignette);
+            widgets::info_text(ui, help::HALATION.replace('\n', " "));
+        });
+    }
+    let halation = spec(
+        "light.halation",
+        "Halation",
+        help::HALATION,
+        (0.0, 4.0, 1.0, 0.05),
+        2,
+        "×",
     );
-    let size = SliderSpec {
+    let halation_size = SliderSpec {
         log: true,
         ..spec(
             "light.halation_size",
@@ -291,25 +285,15 @@ pub fn light_section(ui: &mut egui::Ui, s: &mut Style) {
             "×",
         )
     };
-    widgets::slider(ui, &size, &mut l.halation_size, l.halation > 0.0);
-    let mut bloom = l.bloom * 100.0;
-    if widgets::slider(
-        ui,
-        &spec(
-            "light.bloom",
-            "Bloom",
-            help::BLOOM,
-            (0.0, 60.0, 0.0, 1.0),
-            0,
-            "%",
-        ),
-        &mut bloom,
-        true,
-    ) {
-        l.bloom = bloom / 100.0;
-    }
-    let mut bloom_size = l.bloom_size * 100.0;
-    let bs = SliderSpec {
+    let bloom_spec = spec(
+        "light.bloom",
+        "Bloom",
+        help::BLOOM,
+        (0.0, 60.0, 0.0, 1.0),
+        0,
+        "%",
+    );
+    let bloom_size_spec = SliderSpec {
         log: true,
         ..spec(
             "light.bloom_size",
@@ -320,26 +304,64 @@ pub fn light_section(ui: &mut egui::Ui, s: &mut Style) {
             "%",
         )
     };
-    if widgets::slider(ui, &bs, &mut bloom_size, l.bloom > 0.0) {
+    let vignette = spec(
+        "light.vignette",
+        "Vignette",
+        help::VIGNETTE,
+        (0.0, 2.0, 0.0, 0.05),
+        2,
+        " stops",
+    );
+    // Bloom is a fraction in the style and a percentage on screen.
+    let (mut bloom, mut bloom_size) = (l.bloom * 100.0, l.bloom_size * 100.0);
+    let (bloom_before, bloom_size_before) = (bloom, bloom_size);
+    let (halation_on, bloom_on) = (l.halation > 0.0, l.bloom > 0.0);
+    widgets::controls(
+        ui,
+        &mut [
+            (&halation, &mut l.halation, true),
+            (&halation_size, &mut l.halation_size, halation_on),
+            (&bloom_spec, &mut bloom, true),
+            (&bloom_size_spec, &mut bloom_size, bloom_on),
+            (&vignette, &mut l.vignette, true),
+        ],
+        5,
+    );
+    if bloom != bloom_before {
+        l.bloom = bloom / 100.0;
+    }
+    if bloom_size != bloom_size_before {
         l.bloom_size = bloom_size / 100.0;
     }
-    widgets::slider(
-        ui,
-        &spec(
-            "light.vignette",
-            "Vignette",
-            help::VIGNETTE,
-            (0.0, 2.0, 0.0, 0.05),
-            2,
-            " stops",
-        ),
-        &mut l.vignette,
-        true,
-    );
 }
 
 /// Grain: size, amount and roughness relative to the film's own grain.
-pub fn grain_section(ui: &mut egui::Ui, s: &mut Style, summary: Option<&ModelSummary>) {
+pub fn grain_section(ui: &mut egui::Ui, s: &mut Style, summary: Option<&ModelSummary>, info: bool) {
+    if info {
+        widgets::info_pane(ui, |ui| {
+            if let Some(m) = summary {
+                widgets::info_row(
+                    ui,
+                    "At print",
+                    format!("{} ({:.0})", m.grain.describe(), m.grain.at_print),
+                );
+            }
+            let source = if s.grain.is_film_grain() {
+                "The film's own grain".to_string()
+            } else {
+                format!(
+                    "Adjusted: size {:.2}×, amount {:.2}×, roughness {:+.0}",
+                    s.grain.size,
+                    s.grain.amount,
+                    s.grain.roughness * 100.0
+                )
+            };
+            widgets::info_row(ui, "Grain", source);
+            widgets::info_row(ui, "Pattern", format!("No. {}", s.seed));
+            widgets::info_text(ui, help::GRAIN_READOUT.replace('\n', " "));
+            widgets::info_text(ui, "Press D and click the image to judge grain at 1:1.");
+        });
+    }
     let size = SliderSpec {
         log: true,
         ..spec(
@@ -351,19 +373,13 @@ pub fn grain_section(ui: &mut egui::Ui, s: &mut Style, summary: Option<&ModelSum
             "×",
         )
     };
-    widgets::slider(ui, &size, &mut s.grain.size, true);
-    widgets::slider(
-        ui,
-        &spec(
-            "grain.amount",
-            "Amount",
-            help::GRAIN_AMOUNT,
-            (0.0, 3.0, 1.0, 0.01),
-            2,
-            "×",
-        ),
-        &mut s.grain.amount,
-        true,
+    let amount = spec(
+        "grain.amount",
+        "Amount",
+        help::GRAIN_AMOUNT,
+        (0.0, 3.0, 1.0, 0.01),
+        2,
+        "×",
     );
     let mut rough = s.grain.roughness * 100.0;
     let roughness = SliderSpec {
@@ -377,54 +393,113 @@ pub fn grain_section(ui: &mut egui::Ui, s: &mut Style, summary: Option<&ModelSum
             "",
         )
     };
-    if widgets::slider(ui, &roughness, &mut rough, true) {
+    let rough_before = rough;
+    if widgets::dials(ui.ctx()) {
+        // The three dials at the left; the switch and push buttons in a column at the right.
+        inset(ui, |ui| {
+            let side = 104.0;
+            let dials_w = ui.available_width() - side - 8.0;
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui(egui::vec2(dials_w, 0.0), |ui| {
+                    widgets::dial_columns(
+                        ui,
+                        &mut [
+                            (&size, &mut s.grain.size, true),
+                            (&amount, &mut s.grain.amount, true),
+                            (&roughness, &mut rough, true),
+                        ],
+                    );
+                });
+                ui.add_space(8.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 5.0;
+                    grain_buttons_column(ui, s, side);
+                });
+            });
+        });
+    } else {
+        widgets::controls(
+            ui,
+            &mut [
+                (&size, &mut s.grain.size, true),
+                (&amount, &mut s.grain.amount, true),
+                (&roughness, &mut rough, true),
+            ],
+            3,
+        );
+        inset(ui, |ui| {
+            ui.horizontal(|ui| {
+                if widgets::text_button(ui, "Film's grain", false, !s.grain.is_film_grain())
+                    .on_hover_text(help::FILM_GRAIN)
+                    .clicked()
+                {
+                    s.grain = GrainSpec::default();
+                }
+                if widgets::text_button(ui, "Randomise", false, true)
+                    .on_hover_text(help::RANDOMISE)
+                    .clicked()
+                {
+                    randomise_grain(s);
+                }
+                if widgets::text_button(ui, "New pattern", false, true)
+                    .on_hover_text(help::NEW_PATTERN)
+                    .clicked()
+                {
+                    s.seed = s.seed.wrapping_add(1);
+                }
+            });
+        });
+    }
+    if rough != rough_before {
         s.grain.roughness = rough / 100.0;
     }
-    inset(ui, |ui| {
-        ui.horizontal(|ui| {
-            if widgets::text_button(ui, "Film's grain", false, !s.grain.is_film_grain())
-                .on_hover_text(help::FILM_GRAIN)
-                .clicked()
-            {
-                s.grain = GrainSpec::default();
+}
+
+/// With dials: Film's grain as an on/off switch, then Randomise and New pattern as neon
+/// push buttons. Switching the film's grain on remembers your own grain; switching it off
+/// brings that back.
+fn grain_buttons_column(ui: &mut egui::Ui, s: &mut Style, w: f32) {
+    let kept_id = egui::Id::unique("fd-own-grain");
+    let kept: Option<GrainSpec> = ui.data(|d| d.get_temp(kept_id));
+    let film = s.grain.is_film_grain();
+    let help = if film {
+        "On: the film's own grain. Switch off to go back to your own grain settings."
+    } else {
+        help::FILM_GRAIN
+    };
+    if widgets::neon_switch(ui, "Film's grain", film, w, !film || kept.is_some())
+        .on_hover_text(help)
+        .clicked()
+    {
+        if film {
+            if let Some(own) = kept {
+                s.grain = own;
             }
-            if widgets::text_button(ui, "Randomise", false, true)
-                .on_hover_text(help::RANDOMISE)
-                .clicked()
-            {
-                randomise_grain(s);
-            }
-            if widgets::text_button(ui, "New pattern", false, true)
-                .on_hover_text(help::NEW_PATTERN)
-                .clicked()
-            {
-                s.seed = s.seed.wrapping_add(1);
-            }
-        });
-    });
-    ui.add_space(6.0);
-    if let Some(m) = summary {
-        let adjusted = if s.grain.is_film_grain() {
-            ""
         } else {
-            " · adjusted from the film"
-        };
-        widgets::note(
-            ui,
-            format!(
-                "Grain at print: {} ({:.0}){adjusted}",
-                m.grain.describe(),
-                m.grain.at_print
-            ),
-            help::GRAIN_READOUT,
-        );
+            ui.data_mut(|d| d.insert_temp(kept_id, s.grain));
+            s.grain = GrainSpec::default();
+        }
     }
-    widgets::note(ui, "Press D and click the image to judge grain at 1:1.", "");
+    if widgets::neon_button(ui, "Randomise", w, true)
+        .on_hover_text(help::RANDOMISE)
+        .clicked()
+    {
+        randomise_grain(s);
+    }
+    if widgets::neon_button(ui, "New pattern", w, true)
+        .on_hover_text(help::NEW_PATTERN)
+        .clicked()
+    {
+        s.seed = s.seed.wrapping_add(1);
+    }
 }
 
 /// Print: print stock, exposure and colour in printer points (or slide filters).
-pub fn print_section(ui: &mut egui::Ui, s: &mut Style) {
+pub fn print_section(ui: &mut egui::Ui, s: &mut Style, info: bool) {
     let slide = s.is_slide();
+    if info {
+        print_info(ui, s);
+    }
     if slide {
         widgets::note(
             ui,
@@ -435,22 +510,35 @@ pub fn print_section(ui: &mut egui::Ui, s: &mut Style) {
         let prints = fd_profiles::colour::print_stocks();
         let current = fd_profiles::colour::print_label(&s.print);
         let mut chosen = None;
-        widgets::dropdown(ui, "print", "Print", &current, help::PRINT, |ui| {
-            for p in &prints {
-                if ui
-                    .add(egui::Button::selectable(s.print == p.id, p.name))
-                    .on_hover_text(p.about)
-                    .clicked()
-                {
-                    chosen = Some(p.id);
-                }
+        if widgets::dials(ui.ctx()) {
+            widgets::subtitle(ui, "Print", help::PRINT);
+            let options: Vec<Segment> = prints
+                .iter()
+                .map(|p| Segment {
+                    label: p.name,
+                    selected: s.print == p.id,
+                    enabled: true,
+                    help: p.about,
+                })
+                .collect();
+            if let Some(i) = widgets::neon_radios(ui, &options, 2) {
+                chosen = Some(prints[i].id);
             }
-        });
+        } else {
+            widgets::dropdown(ui, "print", "Print", &current, help::PRINT, |ui| {
+                for p in &prints {
+                    if ui
+                        .add(egui::Button::selectable(s.print == p.id, p.name))
+                        .on_hover_text(p.about)
+                        .clicked()
+                    {
+                        chosen = Some(p.id);
+                    }
+                }
+            });
+        }
         if let Some(id) = chosen {
             s.print = id.to_string();
-        }
-        if let Some(p) = prints.iter().find(|p| p.id == s.print) {
-            widgets::note(ui, p.about, "");
         }
     }
     let p = &mut s.printing;
@@ -469,7 +557,7 @@ pub fn print_section(ui: &mut egui::Ui, s: &mut Style) {
             " stops",
         )
     };
-    widgets::slider(ui, &exposure, &mut p.exposure_stops, true);
+    widgets::controls(ui, &mut [(&exposure, &mut p.exposure_stops, true)], 1);
     widgets::subtitle(
         ui,
         if slide {
@@ -483,24 +571,50 @@ pub fn print_section(ui: &mut egui::Ui, s: &mut Style) {
         signed: true,
         ..spec(id, label, help, (-15.0, 15.0, 0.0, 0.5), 1, " pt")
     };
-    widgets::slider(ui, &colour("print.red", "Red", help::RED), &mut p.red, true);
-    widgets::slider(
-        ui,
-        &colour("print.green", "Green", help::GREEN),
-        &mut p.green,
-        true,
+    let (red, green, blue) = (
+        colour("print.red", "Red", help::RED),
+        colour("print.green", "Green", help::GREEN),
+        colour("print.blue", "Blue", help::BLUE),
     );
-    widgets::slider(
+    widgets::controls(
         ui,
-        &colour("print.blue", "Blue", help::BLUE),
-        &mut p.blue,
-        true,
+        &mut [
+            (&red, &mut p.red, true),
+            (&green, &mut p.green, true),
+            (&blue, &mut p.blue, true),
+        ],
+        3,
     );
+    let neutral = p.red == 0.0 && p.green == 0.0 && p.blue == 0.0;
+    if widgets::dials(ui.ctx()) {
+        // The lab look as an on/off switch, Neutral as a neon push button.
+        inset(ui, |ui| {
+            let gap = 8.0;
+            let w = (ui.available_width() - gap) / 2.0;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                if widgets::neon_switch(ui, "Film's lab look", p.stock_look, w, true)
+                    .on_hover_text(help::STOCK_LOOK)
+                    .clicked()
+                {
+                    p.stock_look = !p.stock_look;
+                }
+                if widgets::neon_button(ui, "Neutral", w, !neutral)
+                    .on_hover_text("Set all three printer lights back to 0.")
+                    .clicked()
+                {
+                    p.red = 0.0;
+                    p.green = 0.0;
+                    p.blue = 0.0;
+                }
+            });
+        });
+        return;
+    }
     inset(ui, |ui| {
         ui.horizontal(|ui| {
             ui.checkbox(&mut p.stock_look, "Film's lab look")
                 .on_hover_text(help::STOCK_LOOK);
-            let neutral = p.red == 0.0 && p.green == 0.0 && p.blue == 0.0;
             if widgets::text_button(ui, "Neutral", false, !neutral)
                 .on_hover_text("Set all three printer lights back to 0.")
                 .clicked()
@@ -513,31 +627,81 @@ pub fn print_section(ui: &mut egui::Ui, s: &mut Style) {
     });
 }
 
+/// The Film section's information: the stock and how it is exposed and developed.
+fn film_info(ui: &mut egui::Ui, s: &Style, summary: Option<&ModelSummary>) {
+    let films = films();
+    widgets::info_pane(ui, |ui| {
+        if let Some((_, label, about, kind)) = films.iter().find(|(id, ..)| *id == s.film) {
+            let kind = match kind {
+                FilmKind::Negative => "colour negative",
+                FilmKind::Reversal => "slide film",
+            };
+            widgets::info_row(ui, "Film", format!("{label}, {kind}"));
+            widgets::info_text(ui, about.replace('\n', " "));
+        }
+        let format = FORMATS
+            .iter()
+            .find(|(_, mm, _)| (s.format_mm - mm).abs() < 0.5)
+            .map_or_else(|| format!("{:.0} mm", s.format_mm), |f| f.0.to_string());
+        widgets::info_row(ui, "Format", format!("{format} · enlarged {:.1}×", s.crop));
+        let push = PUSHES
+            .iter()
+            .find(|(_, stops)| (s.push - stops).abs() < 0.17)
+            .map_or_else(|| format!("{:+.1} stops", s.push), |p| p.0.to_string());
+        widgets::info_row(
+            ui,
+            "Processing",
+            format!("{push} · exposure {:+.2} EV", s.ev_compensation),
+        );
+        widgets::info_row(ui, "Interlayer", format!("{:.2}×", s.interlayer));
+        if let Some(m) = summary {
+            widgets::info_row(ui, "Calibration", m.level.label());
+        }
+    });
+}
+
+/// The Print section's information: the print stock and how it is timed.
+fn print_info(ui: &mut egui::Ui, s: &Style) {
+    let p = &s.printing;
+    widgets::info_pane(ui, |ui| {
+        if s.is_slide() {
+            widgets::info_row(ui, "Print", "None: slide film is viewed directly");
+            widgets::info_row(ui, "Light box", format!("{:+.2} stops", p.exposure_stops));
+            widgets::info_row(
+                ui,
+                "Filters",
+                format!("R {:+.1} · G {:+.1} · B {:+.1}", p.red, p.green, p.blue),
+            );
+        } else {
+            let prints = fd_profiles::colour::print_stocks();
+            if let Some(stock) = prints.iter().find(|q| q.id == s.print) {
+                widgets::info_row(ui, "Print", stock.name);
+                widgets::info_text(ui, stock.about);
+            }
+            widgets::info_row(ui, "Exposure", format!("{:+.2} stops", p.exposure_stops));
+            widgets::info_row(
+                ui,
+                "Printer lights",
+                format!("R {:+.1} · G {:+.1} · B {:+.1}", p.red, p.green, p.blue),
+            );
+            let look = if p.stock_look {
+                "The film's lab look"
+            } else {
+                "Strictly neutral greys"
+            };
+            widgets::info_row(ui, "Timing", look);
+        }
+    });
+}
+
 fn model_panel(ui: &mut egui::Ui, summary: Option<&ModelSummary>) {
     let Some(summary) = summary else {
         ui.colored_label(ui.visuals().warn_fg_color, "Unknown film or print stock.");
         return;
     };
-    let title = match summary.kind {
-        FilmKind::Negative => "Negative · characteristic curves",
-        FilmKind::Reversal => "Slide · characteristic curves",
-    };
-    ui.label(egui::RichText::new(title).strong())
-        .on_hover_text(help::CURVES);
     curve_plot(ui, summary);
-    egui::Grid::new("model")
-        .num_columns(2)
-        .spacing([12.0, 2.0])
-        .show(ui, |ui| {
-            ui.label("Print");
-            ui.label(summary.print_name);
-            ui.end_row();
-            ui.label("Calibration").on_hover_text(
-                "How the film and print parameters were obtained. Illustrative means chosen by eye, not fitted to data.",
-            );
-            ui.label(summary.level.label());
-            ui.end_row();
-        });
+    widgets::info_row(ui, "Print", summary.print_name);
+    widgets::info_row(ui, "Calibration", summary.level.label());
 }
 
 /// Density vs log exposure per layer, with the metered mid-grey marked.

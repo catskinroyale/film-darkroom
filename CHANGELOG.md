@@ -5,6 +5,59 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Pictorial**, a third process beside Colour and B&W (decision P9, design 0005), for
+  the look of Pictorialism: photographs made to look made by hand. **Camera**: blue-
+  sensitive, orthochromatic or panchromatic plate, plate size (contact printed) and a
+  soft-focus lens whose glow spreads highlights into shadows. **Negative**: contrast
+  relative to a negative made for the print process. **Print**: platinum, palladium, salt
+  print, cyanotype, Van Dyke brown, gum bichromate (1–4 coats), gum over platinum,
+  carbon, bromoil and photogravure, each with its own tonal scale, blacks and image
+  colours (toners, pigments, inks), on rag, writing, watercolour, Japanese tissue or
+  Bristol paper with visible texture, and a tone curve with the print's colours. **Hand
+  work**: burn the edges, diffuse while printing (shadows spread into highlights), a
+  ragged hand-coated border, and a **Working** for how the print was developed by hand,
+  following period practice: gum *brushed* (highlights and mid-tones lifted in
+  cross-hatched sweeps and by abrading the paper grain; shadows hard to lift), *floated*
+  or *running*; platinum *tray developed* or brought out under *glycerine* like a wash
+  drawing; bromoil in *hard* or *soft ink*. Twenty built-in styles in *Print processes*
+  and *Pictorialists* (interpretations, including Frederick H. Evans's unmanipulated
+  platinum and Joseph T. Keiley's glycerine method; see
+  `docs/research/pictorialist-presets.md`). Every parameter is illustrative. **M** now
+  steps Colour → B&W → Pictorial; the CLI takes `--process pictorial`, plates for
+  `--film`, process ids for `--print` and `--working`.
+- **Dials and neon controls**, switched on with the knob button in the top bar: rotary
+  dials in place of sliders, neon radio buttons for one-of choices, an on/off switch for
+  the film's grain and neon push buttons for Randomise, New pattern and Neutral (adapted
+  from Kibble-481). Lamps and dials follow the light, dark and auto themes.
+- **Highlights, Shadows, Whites and Blacks** in the Image section (decision P8): scene
+  tone by range, −100…+100, applied before the film like lighting; mid-grey stays put and
+  tones never cross. Saved with the photo's other adjustments.
+- **An ⓘ button on every Develop section** shows an information pane at the top of it:
+  the capture, film, development, grain at print, paper or print stock and their
+  settings. Descriptions that were always shown (film, compression, paper) live there now.
+
+### Changed
+- The Develop / Styles drawer has a fixed width (320 pt) and opens without sliding;
+  advanced rows ("Development details", "Colour layers", the curves, "Temperature &
+  tint") are always shown under sub-headings instead of opening and closing.
+- **Stand and semi-stand development** (design 0002 §9, D13). With the published time,
+  the time is now lengthened for the lower agitation, so mid-grey reaches normal density;
+  compensation caps development in dense areas (highlights are held back while shadows
+  keep developing); and the print is exposed against normal 30-second agitation.
+  Underexposed film given stand development keeps more shadow detail with held
+  highlights and lower contrast. The two presets with 60-second agitation (Ansel Adams,
+  Edward Weston) compensate slightly less than before.
+
+### Fixed
+- **Raw files that can't be decoded say why.** The message always blamed Nikon High
+  Efficiency NEFs; it now gives the decoder's reason, and for uncompressed NEFs from Z
+  cameras (not supported yet) says to shoot lossless compressed. The README lists the
+  Nikon NEF variants that are known to work.
+- Underexposed film given stand or semi-stand development printed as a flat mid-grey.
+- The Develop drawer could be cut off, with the photo painted over it, when a long line
+  (push/pull's estimated time) made its contents wider than the drawer.
+
 ## [0.2.0] - 2026-11-08
 
 ### Added

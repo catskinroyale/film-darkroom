@@ -1,6 +1,6 @@
 [package]
 name = "fd-profiles"
-description = "Styles: serialisable colour and black-and-white film recipes, and the render entry points for both processes."
+description = "Styles: serialisable colour, black-and-white and pictorialist recipes, and the render entry points for each process."
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -13,6 +13,7 @@ mono-film = { path = "../mono-film" }
 mono-negative = { path = "../mono-negative" }
 mono-darkroom = { path = "../mono-darkroom" }
 colour-film = { path = "../colour-film" }
+pictorial-print = { path = "../pictorial-print" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror.workspace = true

@@ -441,6 +441,33 @@ fn export_metadata(job: &ExportJob) -> fd_io::ExportMetadata {
                 p.blue,
             )
         }
+        fd_profiles::Style::Pictorial(s) => {
+            use fd_profiles::pictorial::{paper_label, plate_label, process_label};
+            let coats = s
+                .process_spec()
+                .ok()
+                .filter(|p| p.has_coats())
+                .map(|p| {
+                    let n = if s.coats == 0 {
+                        p.default_coats()
+                    } else {
+                        s.coats
+                    };
+                    format!(" ({n} coats)")
+                })
+                .unwrap_or_default();
+            format!(
+                "{}: {} on {}{coats}, {}, soft focus {:.0}%, negative contrast {:.2}x, print {:+.2} stops, edges burnt {:+.1} stops",
+                s.name,
+                process_label(&s.print),
+                paper_label(&s.paper),
+                plate_label(&s.plate),
+                s.lens.softness * 100.0,
+                s.negative_contrast,
+                s.print_exposure,
+                s.hand.burn,
+            )
+        }
     };
     fd_io::ExportMetadata {
         exif: fd_io::read_exif(&job.source_path),

@@ -349,19 +349,49 @@ fn open_state(ui: &Ui, key: &str, default: bool) -> (Id, bool) {
     (id, open)
 }
 
-/// An accordion section: a 52 pt header with a chevron and a semibold title, then its
-/// content when open. Open state persists between runs.
-pub fn section(
+/// An accordion section: a 52 pt header with a chevron, a semibold title and an info
+/// button at the right, then its content when open. The button switches
+/// the section's information pane on and off (opening the section if it is closed);
+/// `content` is told whether to show it, and draws it at its top with [`info_pane`].
+/// Both states persist between runs.
+pub fn section_with_info(
     ui: &mut Ui,
     key: &str,
     title: &str,
     default_open: bool,
-    content: impl FnOnce(&mut Ui),
+    content: impl FnOnce(&mut Ui, bool),
 ) {
+    let (open, info) = section_header(ui, key, title, default_open, true);
+    if open {
+        content(ui, info);
+        ui.add_space(10.0);
+    }
+    divider(ui);
+}
+
+/// The header of a section: returns whether it is open and whether its information pane
+/// is on.
+fn section_header(
+    ui: &mut Ui,
+    key: &str,
+    title: &str,
+    default_open: bool,
+    has_info: bool,
+) -> (bool, bool) {
     let t = Tokens::get(ui.ctx());
     let (state, open) = open_state(ui, key, default_open);
+    let info_key = format!("info.{key}");
+    let (info_state, info) = open_state(ui, &info_key, false);
     let w = ui.available_width();
     let (r, resp) = ui.allocate_exact_size(vec2(w, 52.0), Sense::click());
+    // The info button sits over the header, so it takes the click rather than the header.
+    let info_resp = has_info.then(|| {
+        let ir = Rect::from_center_size(
+            pos2(r.right() - PAD_R - 10.0, r.center().y),
+            vec2(24.0, 24.0),
+        );
+        ui.interact(ir, Id::unique(("section-info", key)), Sense::click())
+    });
     let p = ui.painter();
     if resp.hovered() {
         p.rect_filled(r, 0.0, t.chrome.gamma_multiply(1.06));
@@ -384,13 +414,97 @@ pub fn section(
         t.semibold(14.0),
         t.text,
     );
-    let open = if resp.clicked() { !open } else { open };
-    ui.data_mut(|d| d.insert_persisted(state, open));
-    if open {
-        content(ui);
-        ui.add_space(10.0);
+    let mut open = if resp.clicked() { !open } else { open };
+    let mut info = info;
+    if let Some(ir) = info_resp {
+        if ir.clicked() {
+            info = !info;
+            if info {
+                open = true;
+            }
+        }
+        let rect = ir.rect;
+        if ir.hovered() {
+            p.rect_filled(rect, 4.0, t.hover);
+        }
+        let colour = if info {
+            t.accent
+        } else if ir.hovered() {
+            t.text
+        } else {
+            t.icon
+        };
+        paint_icon(p, rect.shrink(4.0), Icon::Info, colour);
+        ir.on_hover_text(if info {
+            "Hide this section's information"
+        } else {
+            "Show information about this section and its settings"
+        });
     }
-    divider(ui);
+    ui.data_mut(|d| {
+        d.insert_persisted(state, open);
+        d.insert_persisted(info_state, info);
+    });
+    (open, info)
+}
+
+/// A section's information pane: an inset box at the top of its content, holding
+/// [`info_row`]s and [`info_text`].
+pub fn info_pane(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
+    let t = Tokens::get(ui.ctx());
+    inset(ui, |ui| {
+        egui::Frame::NONE
+            .fill(t.inset)
+            .stroke(Stroke::new(1.0, t.button_border.gamma_multiply(0.5)))
+            .corner_radius(6)
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = 3.0;
+                content(ui);
+            });
+    });
+    ui.add_space(8.0);
+}
+
+/// A name and its value in an information pane.
+pub fn info_row(ui: &mut Ui, name: &str, value: impl Into<String>) {
+    let t = Tokens::get(ui.ctx());
+    ui.horizontal_top(|ui| {
+        ui.allocate_ui_with_layout(
+            vec2(84.0, 14.0),
+            egui::Layout::left_to_right(egui::Align::Min),
+            |ui| {
+                ui.set_min_width(84.0);
+                ui.label(
+                    egui::RichText::new(name)
+                        .font(t.font(11.0))
+                        .color(t.text_dim),
+                );
+            },
+        );
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(value.into())
+                    .font(t.font(11.0))
+                    .color(t.text_label),
+            )
+            .wrap(),
+        );
+    });
+}
+
+/// A line of explanation in an information pane.
+pub fn info_text(ui: &mut Ui, text: impl Into<String>) {
+    let t = Tokens::get(ui.ctx());
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(text.into())
+                .font(t.font(11.0))
+                .color(t.text_dim),
+        )
+        .wrap(),
+    );
 }
 
 /// Open every section and expandable row named in `keys` (e.g. for "Edit…").
@@ -454,68 +568,10 @@ pub fn divider(ui: &mut Ui) {
     ui.painter().rect_filled(r, 0.0, t.divider);
 }
 
-/// An expandable row inside a section, for advanced controls: an inset box with an icon
-/// tile, a title and a chevron. Open state persists between runs.
-pub fn flyout(
-    ui: &mut Ui,
-    key: &str,
-    title: &str,
-    help: &str,
-    icon: Icon,
-    content: impl FnOnce(&mut Ui),
-) {
-    let t = Tokens::get(ui.ctx());
-    let (state, open) = open_state(ui, key, false);
-    let w = ui.available_width();
-    let (outer, _) = ui.allocate_exact_size(vec2(w, 40.0), Sense::hover());
-    let r = Rect::from_min_max(
-        pos2(outer.left() + 16.0, outer.top() + 4.0),
-        pos2(outer.right() - 16.0, outer.bottom() - 4.0),
-    );
-    let resp = ui
-        .interact(r, Id::unique(("flyout", key)), Sense::click())
-        .on_hover_text(help);
-    let p = ui.painter();
-    p.rect_filled(
-        r,
-        4.0,
-        if resp.hovered() {
-            t.hover.gamma_multiply(0.8)
-        } else {
-            t.inset
-        },
-    );
-    let tile = Rect::from_min_size(
-        pos2(r.left() + 4.0, r.top() + 4.0),
-        vec2(r.height() - 8.0, r.height() - 8.0),
-    );
-    p.rect_filled(tile, 3.0, t.chrome.gamma_multiply(1.15));
-    paint_icon(p, tile.shrink(5.0), icon, t.text_label);
-    p.text(
-        pos2(tile.right() + 10.0, r.center().y),
-        Align2::LEFT_CENTER,
-        title,
-        t.semibold(13.0),
-        t.text_label,
-    );
-    let chev = Rect::from_center_size(pos2(r.right() - 14.0, r.center().y), vec2(14.0, 14.0));
-    paint_icon(
-        p,
-        chev,
-        if open {
-            Icon::ChevronDown
-        } else {
-            Icon::ChevronLeft
-        },
-        t.text_label,
-    );
-    let open = if resp.clicked() { !open } else { open };
-    ui.data_mut(|d| d.insert_persisted(state, open));
-    if open {
-        ui.add_space(4.0);
-        content(ui);
-        ui.add_space(4.0);
-    }
+/// A group of controls inside a section, under its own sub-heading: always shown.
+pub fn subsection(ui: &mut Ui, title: &str, help: &str, content: impl FnOnce(&mut Ui)) {
+    subtitle(ui, title, help);
+    content(ui);
 }
 
 /// A sub-heading inside a section.
@@ -760,7 +816,6 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, active: bool, help: &str) -> Respons
 pub enum Icon {
     ChevronDown,
     ChevronRight,
-    ChevronLeft,
     /// Develop: three slider tracks with knobs.
     Sliders,
     /// Styles: a 2 × 2 grid of swatches.
@@ -768,12 +823,6 @@ pub enum Icon {
     /// Export: an arrow leaving a tray.
     Export,
     Info,
-    /// Advanced settings: a gear-like dial.
-    Dial,
-    /// Characteristic curve: an S-curve in a frame.
-    Curve,
-    /// Colour temperature: a thermometer.
-    Thermometer,
     /// A folder in the folder tree.
     Folder,
     /// A mounted volume (memory card, external drive).
@@ -798,6 +847,8 @@ pub enum Icon {
     Magnifier,
     /// File name and capture details: an open book.
     Book,
+    /// Dials instead of sliders: a knob with its pointer and scale.
+    Knob,
 }
 
 /// Paint `icon` in `rect`.
@@ -814,7 +865,6 @@ pub fn paint_icon(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
     match icon {
         Icon::ChevronDown => line(&[(5.0, 7.5), (10.0, 12.5), (15.0, 7.5)]),
         Icon::ChevronRight => line(&[(7.5, 5.0), (12.5, 10.0), (7.5, 15.0)]),
-        Icon::ChevronLeft => line(&[(12.5, 5.0), (7.5, 10.0), (12.5, 15.0)]),
         Icon::Sliders => {
             for (y, knob) in [(5.0, 13.0), (10.0, 6.0), (15.0, 11.0)] {
                 line(&[(2.5, y), (17.5, y)]);
@@ -840,42 +890,6 @@ pub fn paint_icon(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
             p.circle_stroke(at(10.0, 10.0), 7.5 * s, stroke);
             line(&[(10.0, 9.0), (10.0, 14.0)]);
             p.circle_filled(at(10.0, 6.3), 1.0 * s, color);
-        }
-        Icon::Dial => {
-            p.circle_stroke(at(10.0, 10.0), 3.0 * s, stroke);
-            for k in 0..8 {
-                let a = k as f32 * std::f32::consts::FRAC_PI_4;
-                let (c, sn) = (a.cos(), a.sin());
-                p.line_segment(
-                    [
-                        at(10.0 + 5.0 * c, 10.0 + 5.0 * sn),
-                        at(10.0 + 7.5 * c, 10.0 + 7.5 * sn),
-                    ],
-                    stroke,
-                );
-            }
-        }
-        Icon::Curve => {
-            p.rect_stroke(
-                Rect::from_min_size(at(2.5, 2.5), vec2(15.0, 15.0) * s),
-                1.5,
-                stroke,
-                StrokeKind::Middle,
-            );
-            let pts: Vec<Pos2> = (0..=12)
-                .map(|i| {
-                    let x = i as f32 / 12.0;
-                    let y = x * x * (3.0 - 2.0 * x);
-                    at(4.0 + 12.0 * x, 16.0 - 12.0 * y)
-                })
-                .collect();
-            p.add(egui::Shape::line(pts, stroke));
-        }
-        Icon::Thermometer => {
-            line(&[(8.5, 3.5), (8.5, 12.0)]);
-            line(&[(11.5, 3.5), (11.5, 12.0)]);
-            line(&[(8.5, 3.5), (11.5, 3.5)]);
-            p.circle_stroke(at(10.0, 14.5), 3.0 * s, stroke);
         }
         Icon::Folder => line(&[
             (2.5, 5.5),
@@ -998,6 +1012,19 @@ pub fn paint_icon(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 .collect();
             p.add(egui::Shape::convex_polygon(half, color, Stroke::NONE));
         }
+        Icon::Knob => {
+            p.circle_stroke(at(10.0, 11.0), 5.5 * s, stroke);
+            line(&[(10.0, 11.0), (13.2, 7.8)]);
+            for (x, y, x2, y2) in [
+                (3.0, 15.5, 4.6, 14.6),
+                (2.6, 9.0, 4.3, 9.4),
+                (10.0, 2.5, 10.0, 4.2),
+                (17.4, 9.0, 15.7, 9.4),
+                (17.0, 15.5, 15.4, 14.6),
+            ] {
+                line(&[(x, y), (x2, y2)]);
+            }
+        }
     }
 }
 
@@ -1009,6 +1036,474 @@ pub fn shortcut(action: &str, key: &str) -> String {
     } else {
         format!("{action} (Ctrl+{key})")
     }
+}
+
+// ---- Dials and neon radio buttons, from Kibble-481 (the author's own synthesiser,
+// `apps/dd-desktop/src/widgets.rs`, Apache-2.0): an alternative to slider rows and
+// segmented buttons, switched on for the whole app with `set_dials`. Areas opt in by
+// drawing with `dial_row` and `choice` instead of `slider` and `segmented`.
+
+fn dials_id() -> Id {
+    Id::unique("fd-dials")
+}
+
+/// Draw dials and neon radio buttons (where an area offers them) instead of sliders and
+/// segmented buttons.
+pub fn set_dials(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(dials_id(), on));
+}
+
+/// Whether dials and neon radio buttons are switched on.
+pub fn dials(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(dials_id()).unwrap_or(false))
+}
+
+const DIAL_R: f32 = 15.0;
+/// How far a dial turns either side of straight up: to 7:30 and 4:30.
+const SWEEP: f32 = 0.75 * std::f32::consts::PI;
+
+/// A turn (-1 fully left, 0 straight up, 1 fully right) for track position `p` (0..1)
+/// when straight up is position `d`: the left half of the sweep covers 0..d and the right
+/// half d..1, or one side only when `d` is at an end.
+fn turn_at(p: f64, d: f64) -> f64 {
+    if d <= 1e-9 {
+        p
+    } else if d >= 1.0 - 1e-9 {
+        p - 1.0
+    } else if p < d {
+        p / d - 1.0
+    } else {
+        (p - d) / (1.0 - d)
+    }
+}
+
+/// The track position at turn `x`, the inverse of [`turn_at`].
+fn position_at_turn(x: f64, d: f64) -> f64 {
+    let p = if d <= 1e-9 {
+        x
+    } else if d >= 1.0 - 1e-9 {
+        1.0 + x
+    } else if x < 0.0 {
+        d * (1.0 + x)
+    } else {
+        d + x * (1.0 - d)
+    };
+    p.clamp(0.0, 1.0)
+}
+
+/// The range a dial turns through when straight up is position `d`.
+fn turns(d: f64) -> (f64, f64) {
+    if d <= 1e-9 {
+        (0.0, 1.0)
+    } else if d >= 1.0 - 1e-9 {
+        (-1.0, 0.0)
+    } else {
+        (-1.0, 1.0)
+    }
+}
+
+/// A rotary dial for the same setting a [`slider`] shows, pointing straight up at the
+/// spec's default (its neutral), with its name and value under it. Drag up or right to
+/// turn it clockwise (Shift: a tenth as fast); double-click to restore the starting value,
+/// as a slider does. Returns true when `value` changed.
+pub fn dial(ui: &mut Ui, spec: &SliderSpec, value: &mut f64, enabled: bool) -> bool {
+    let t = Tokens::get(ui.ctx());
+    let r = DIAL_R;
+    // A name wider than the column goes on two lines, split at its last space.
+    let w = ui.available_width();
+    let wide = ui
+        .painter()
+        .layout_no_wrap(spec.label.into(), t.font(11.5), t.text)
+        .size()
+        .x
+        > w;
+    let lines: Vec<&str> = match spec.label.rsplit_once(' ') {
+        Some((a, b)) if wide => vec![a, b],
+        _ => vec![spec.label],
+    };
+    let extra = 13.0 * (lines.len() as f32 - 1.0);
+    let (cell, _) = ui.allocate_exact_size(vec2(w, 2.0 * r + 34.0 + extra), Sense::hover());
+    let c = pos2(cell.center().x, cell.top() + r + 4.0);
+    let id = Id::unique(("dial", spec.id));
+    let sense = if enabled {
+        Sense::click_and_drag()
+    } else {
+        Sense::hover()
+    };
+    let resp = ui.interact(
+        Rect::from_center_size(c, vec2(2.0 * r + 12.0, 2.0 * r + 8.0)),
+        id,
+        sense,
+    );
+    let before = *value;
+    let reset_to = reset_value(ui, spec, before);
+    let d = spec.position(spec.default);
+    let (lo, hi) = turns(d);
+    let held_id = id.with("turn");
+    if enabled && resp.drag_started() {
+        // the unrounded turn, held while dragging, so values on coarse steps still move smoothly
+        ui.data_mut(|m| m.insert_temp(held_id, turn_at(spec.position(*value), d)));
+    }
+    if enabled && resp.dragged() {
+        let delta = resp.drag_delta();
+        let fine = if ui.input(|i| i.modifiers.shift) {
+            0.1
+        } else {
+            1.0
+        };
+        let held: f64 = ui
+            .data(|m| m.get_temp(held_id))
+            .unwrap_or_else(|| turn_at(spec.position(*value), d));
+        // a full sweep is about 150 points of drag
+        let x = (held + f64::from(delta.x - delta.y) / 75.0 * fine).clamp(lo, hi);
+        ui.data_mut(|m| m.insert_temp(held_id, x));
+        *value = spec.snap(spec.value_at(position_at_turn(x, d)));
+    }
+    if enabled && resp.double_clicked() {
+        *value = reset_to;
+    }
+
+    // Paint: the whole sweep faintly, the travel this dial has, then how far it is from
+    // neutral in the accent colour, and the pointer.
+    let turn = turn_at(spec.position(*value), d).clamp(-1.0, 1.0) as f32;
+    let at = |a: f32, rr: f32| c + vec2(a.sin(), -a.cos()) * rr;
+    let arc = |from: f32, to: f32, rr: f32| -> Vec<Pos2> {
+        let n = ((to - from).abs() / 0.1).ceil().max(1.0) as usize;
+        (0..=n)
+            .map(|i| at(from + (to - from) * i as f32 / n as f32, rr))
+            .collect()
+    };
+    let p = ui.painter();
+    let active = enabled && (resp.hovered() || resp.dragged());
+    let w = 2.5;
+    p.add(egui::Shape::line(
+        arc(-SWEEP, SWEEP, r),
+        Stroke::new(1.0, t.track.gamma_multiply(0.6)),
+    ));
+    p.add(egui::Shape::line(
+        arc(lo as f32 * SWEEP, hi as f32 * SWEEP, r),
+        Stroke::new(w, t.track),
+    ));
+    if enabled && turn.abs() > 1e-3 {
+        p.add(egui::Shape::line(
+            arc(0.0, turn * SWEEP, r),
+            Stroke::new(w, t.accent),
+        ));
+    }
+    p.line_segment(
+        [at(0.0, r + 2.0), at(0.0, r + 4.5)],
+        Stroke::new(1.0, t.text_dim),
+    );
+    let body = r - 4.0;
+    p.circle(
+        c,
+        body,
+        if active { t.hover } else { t.button },
+        Stroke::new(1.0, t.button_border),
+    );
+    let tip = if !enabled {
+        t.text_disabled
+    } else if active {
+        t.thumb_hover
+    } else {
+        t.thumb
+    };
+    p.line_segment(
+        [at(turn * SWEEP, body * 0.25), at(turn * SWEEP, body)],
+        Stroke::new(2.0, tip),
+    );
+    let (name_c, value_c) = if !enabled {
+        (t.text_disabled, t.text_disabled)
+    } else if active {
+        (t.text, t.text_label)
+    } else {
+        (t.text_label, t.text_dim)
+    };
+    for (k, line) in lines.iter().enumerate() {
+        p.text(
+            pos2(c.x, c.y + r + 5.0 + 13.0 * k as f32),
+            Align2::CENTER_TOP,
+            *line,
+            t.font(11.5),
+            name_c,
+        );
+    }
+    p.text(
+        pos2(c.x, c.y + r + 19.0 + extra),
+        Align2::CENTER_TOP,
+        spec.format(*value),
+        t.font(10.5),
+        value_c,
+    );
+    resp.on_hover_text(format!(
+        "{}\nDrag up or right to turn clockwise (Shift: finer). {}",
+        spec.help,
+        reset_hint(spec)
+    ));
+    *value != before
+}
+
+/// One setting for [`controls`]: what it is, its value, and whether it can be changed.
+pub type Control<'a, 'b> = (&'a SliderSpec<'a>, &'b mut f64, bool);
+
+/// Settings as dials, `per_row` to a row, inset to the content column. A short last row
+/// is centred. Returns true when any changed.
+pub fn dial_rows(ui: &mut Ui, dials: &mut [Control], per_row: usize) -> bool {
+    let mut changed = false;
+    inset(ui, |ui| {
+        for (k, row) in dials.chunks_mut(per_row.max(1)).enumerate() {
+            if k > 0 {
+                ui.add_space(8.0);
+            }
+            changed |= dial_columns(ui, row);
+        }
+    });
+    ui.add_space(4.0);
+    changed
+}
+
+/// Dials side by side across the width they are given, one row, no inset.
+pub fn dial_columns(ui: &mut Ui, row: &mut [Control]) -> bool {
+    let mut changed = false;
+    ui.columns(row.len().max(1), |cols| {
+        for (k, (spec, v, enabled)) in row.iter_mut().enumerate() {
+            changed |= dial(&mut cols[k], spec, v, *enabled);
+        }
+    });
+    changed
+}
+
+/// A neon indicator lamp `size` points across, lit to `level` (0 dark glass, 1 full glow).
+/// The glass and the glow follow the theme: a soft halo on dark panels, a deeper core with
+/// a tighter halo on light ones, where a wide glow would wash out.
+pub fn lamp(ui: &Ui, centre: Pos2, size: f32, level: f32) {
+    let t = Tokens::get(ui.ctx());
+    let p = ui.painter();
+    let rad = size * 0.32;
+    let level = level.clamp(0.0, 1.0);
+    p.circle_filled(centre, rad, t.lamp_glass);
+    p.circle_stroke(centre, rad, Stroke::new(1.0, t.lamp_rim));
+    if level > 0.0 {
+        for (k, a) in [(2.4, 0.07), (1.8, 0.12), (1.35, 0.22)] {
+            p.circle_filled(centre, rad * k, t.neon.gamma_multiply(a * t.glow * level));
+        }
+        p.circle_filled(centre, rad, t.neon.gamma_multiply(level));
+        p.circle_filled(
+            centre - vec2(rad * 0.2, rad * 0.2),
+            rad * 0.45,
+            Color32::WHITE.gamma_multiply(0.75 * level),
+        );
+    }
+}
+
+/// One choice of a neon radio group: a small lamp, lit when selected, and its name. The
+/// lamp eases on and off as the choice changes. The whole row is the button.
+pub fn neon_radio(ui: &mut Ui, s: &Segment, width: f32) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let sense = if s.enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (r, resp) = ui.allocate_exact_size(vec2(width, 20.0), sense);
+    let level = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("lit"), s.selected && s.enabled, 0.12);
+    if s.enabled && resp.hovered() {
+        ui.painter().rect_filled(r, 3.0, t.hover);
+    }
+    lamp(ui, pos2(r.left() + 7.0, r.center().y), 14.0, level);
+    let c = if !s.enabled {
+        t.text_disabled
+    } else if s.selected || resp.hovered() {
+        t.text
+    } else {
+        t.text_label
+    };
+    let font = if s.selected && s.enabled {
+        t.semibold(11.5)
+    } else {
+        t.font(11.5)
+    };
+    ui.painter().with_clip_rect(r).text(
+        pos2(r.left() + 16.0, r.center().y),
+        Align2::LEFT_CENTER,
+        s.label,
+        font,
+        c,
+    );
+    if s.help.is_empty() {
+        resp
+    } else {
+        resp.on_hover_text(s.help)
+    }
+}
+
+/// Neon radio buttons, `per_row` to a row, inset to the content column. Returns the index
+/// of the option clicked.
+pub fn neon_radios(ui: &mut Ui, segments: &[Segment], per_row: usize) -> Option<usize> {
+    let per_row = per_row.max(1);
+    let mut clicked = None;
+    inset(ui, |ui| {
+        let gap = 4.0;
+        let w = (ui.available_width() - gap * (per_row as f32 - 1.0)) / per_row as f32;
+        for (row, chunk) in segments.chunks(per_row).enumerate() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for (i, s) in chunk.iter().enumerate() {
+                    if neon_radio(ui, s, w).clicked() {
+                        clicked = Some(row * per_row + i);
+                    }
+                }
+            });
+        }
+    });
+    ui.add_space(4.0);
+    clicked
+}
+
+/// A one-of choice: neon radio buttons when dials are on, else segmented buttons.
+pub fn choice(ui: &mut Ui, segments: &[Segment], per_row: usize) -> Option<usize> {
+    if dials(ui.ctx()) {
+        neon_radios(ui, segments, per_row)
+    } else {
+        segmented(ui, segments, per_row)
+    }
+}
+
+/// Settings as a row of dials when dials are on, else as slider rows. Returns true when
+/// any changed.
+pub fn controls(ui: &mut Ui, settings: &mut [Control], per_row: usize) -> bool {
+    if dials(ui.ctx()) {
+        dial_rows(ui, settings, per_row)
+    } else {
+        let mut changed = false;
+        for (spec, v, enabled) in settings.iter_mut() {
+            changed |= slider(ui, spec, v, *enabled);
+        }
+        changed
+    }
+}
+
+/// A push-to-make button with a neon lamp, `width` wide: the lamp flares while it is held
+/// and fades after, like a lamp behind a momentary switch. Check `clicked`.
+pub fn neon_button(ui: &mut Ui, label: &str, width: f32, enabled: bool) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (r, resp) = ui.allocate_exact_size(vec2(width, 24.0), sense);
+    let fired = resp.id.with("fired");
+    let now = ui.input(|i| i.time);
+    if resp.clicked() {
+        ui.data_mut(|d| d.insert_temp(fired, now));
+    }
+    let since = ui
+        .data(|d| d.get_temp::<f64>(fired))
+        .map_or(f64::MAX, |at| now - at);
+    let down = enabled && resp.is_pointer_button_down_on();
+    let level = if down {
+        1.0
+    } else {
+        (1.0 - since / 0.7).clamp(0.0, 1.0) as f32
+    };
+    if level > 0.0 && !down {
+        ui.ctx().request_repaint();
+    }
+    let fill = if down {
+        t.pressed
+    } else if enabled && resp.hovered() {
+        t.hover
+    } else {
+        t.button
+    };
+    let p = ui.painter();
+    p.rect_filled(r, 4.0, fill);
+    let edge = lerp_colour(t.button_border, t.neon, level);
+    p.rect_stroke(r, 4.0, Stroke::new(1.0, edge), StrokeKind::Inside);
+    lamp(ui, pos2(r.left() + 11.0, r.center().y), 14.0, level);
+    let c = if !enabled {
+        t.text_disabled
+    } else if level > 0.0 || resp.hovered() {
+        t.text
+    } else {
+        t.text_label
+    };
+    ui.painter().with_clip_rect(r).text(
+        pos2(r.left() + 21.0, r.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        t.font(11.5),
+        c,
+    );
+    resp
+}
+
+/// An on/off switch with a neon lamp in its knob, and its name beside it: the knob slides
+/// right and lights when on. Check `clicked` and flip the state yourself.
+pub fn neon_switch(ui: &mut Ui, label: &str, on: bool, width: f32, enabled: bool) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (r, resp) = ui.allocate_exact_size(vec2(width, 24.0), sense);
+    let x = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("on"), on, 0.12);
+    let track = Rect::from_min_size(pos2(r.left(), r.center().y - 8.0), vec2(30.0, 16.0));
+    let p = ui.painter();
+    let fill = if enabled && resp.hovered() {
+        t.hover
+    } else {
+        t.lamp_glass
+    };
+    p.rect_filled(track, 8.0, fill);
+    if x > 0.0 {
+        p.rect_filled(track, 8.0, t.neon.gamma_multiply(0.25 * x));
+    }
+    p.rect_stroke(
+        track,
+        8.0,
+        Stroke::new(1.0, lerp_colour(t.button_border, t.neon, x * 0.8)),
+        StrokeKind::Inside,
+    );
+    let knob = pos2(track.left() + 8.0 + 14.0 * x, track.center().y);
+    p.circle_filled(knob, 6.0, t.button);
+    p.circle_stroke(knob, 6.0, Stroke::new(1.0, t.button_border));
+    lamp(ui, knob, 12.0, x);
+    // It shows its state even when it can't be switched (on, with nothing to go back to).
+    let c = if on {
+        t.text
+    } else if !enabled {
+        t.text_disabled
+    } else if resp.hovered() {
+        t.text
+    } else {
+        t.text_label
+    };
+    ui.painter().with_clip_rect(r).text(
+        pos2(track.right() + 7.0, r.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        t.font(11.5),
+        c,
+    );
+    resp
+}
+
+fn lerp_colour(a: Color32, b: Color32, x: f32) -> Color32 {
+    let x = x.clamp(0.0, 1.0);
+    let m = |p: u8, q: u8| (f32::from(p) + (f32::from(q) - f32::from(p)) * x).round() as u8;
+    Color32::from_rgba_premultiplied(
+        m(a.r(), b.r()),
+        m(a.g(), b.g()),
+        m(a.b(), b.b()),
+        m(a.a(), b.a()),
+    )
 }
 
 #[cfg(test)]
@@ -1054,5 +1549,17 @@ mod tests {
         assert_eq!(s.parse("9"), Some(4.0));
         assert_eq!(s.parse("abc"), None);
         assert_eq!(spec(true).parse("5600 K"), Some(5600.0));
+    }
+
+    #[test]
+    fn dial_turns_round_trip_and_point_up_at_neutral() {
+        for d in [0.0, 0.3, 0.5, 1.0] {
+            let (lo, hi) = turns(d);
+            for k in 0..=10 {
+                let x = lo + (hi - lo) * f64::from(k) / 10.0;
+                assert!((turn_at(position_at_turn(x, d), d) - x).abs() < 1e-9);
+            }
+            assert!(turn_at(d, d).abs() < 1e-9);
+        }
     }
 }

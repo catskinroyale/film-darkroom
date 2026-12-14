@@ -28,6 +28,11 @@ use fd_raw::RawAdjust;
 const KEY_FOLDER: &str = "folder";
 const KEY_MODULE: &str = "right_module";
 const KEY_THEME: &str = "theme";
+const KEY_DIALS: &str = "dials";
+/// Width of the right-hand drawer (Develop and Styles).
+const TOOLS_W: f32 = 320.0;
+/// The narrowest the photo column may be squeezed by the folder tree.
+const MIN_PHOTO_W: f32 = 300.0;
 const KEY_SHOW_INFO: &str = "show_info";
 const KEY_GALLERY_SCALE: &str = "gallery_scale";
 const KEY_BROWSER_BITMAPS: &str = "browser_bitmaps";
@@ -38,6 +43,16 @@ const KEY_UPDATE_SKIPPED: &str = "update_skipped";
 const KEY_PROCESS: &str = "process";
 const KEY_LAST_MONO: &str = "last_style_mono";
 const KEY_LAST_COLOUR: &str = "last_style_colour";
+const KEY_LAST_PICTORIAL: &str = "last_style_pictorial";
+
+/// The setting that remembers each process's last style.
+fn last_style_key(process: Process) -> &'static str {
+    match process {
+        Process::Mono => KEY_LAST_MONO,
+        Process::Colour => KEY_LAST_COLOUR,
+        Process::Pictorial => KEY_LAST_PICTORIAL,
+    }
+}
 
 /// Release notes from the changelog (Markdown): headings in bold, bullets as "•", and
 /// emphasis and code markers dropped.
@@ -186,6 +201,8 @@ enum StyleGroup {
     Photographers,
     Negatives,
     Slides,
+    PrintProcesses,
+    Pictorialists,
     Mine,
 }
 
@@ -204,11 +221,25 @@ impl StyleGroup {
         (StyleGroup::Slides, "styles.slides", "Slide films"),
         (StyleGroup::Mine, "styles.mine", "My styles"),
     ];
+    const PICTORIAL: [(StyleGroup, &'static str, &'static str); 3] = [
+        (
+            StyleGroup::PrintProcesses,
+            "styles.print_processes",
+            "Print processes",
+        ),
+        (
+            StyleGroup::Pictorialists,
+            "styles.pictorialists",
+            "Pictorialists",
+        ),
+        (StyleGroup::Mine, "styles.mine", "My styles"),
+    ];
 
     fn all(process: Process) -> [(StyleGroup, &'static str, &'static str); 3] {
         match process {
             Process::Mono => Self::MONO,
             Process::Colour => Self::COLOUR,
+            Process::Pictorial => Self::PICTORIAL,
         }
     }
 
@@ -219,6 +250,8 @@ impl StyleGroup {
             Style::Mono(_) => StyleGroup::Films,
             Style::Colour(s) if s.is_slide() => StyleGroup::Slides,
             Style::Colour(_) => StyleGroup::Negatives,
+            Style::Pictorial(s) if s.name.starts_with("Inspired by") => StyleGroup::Pictorialists,
+            Style::Pictorial(_) => StyleGroup::PrintProcesses,
         }
     }
 }
@@ -274,10 +307,7 @@ enum Tile {
 /// Why a style can't be rendered, for its gallery tile and the image area.
 /// The slider reset scope for the style controls of `process` (`widgets::new_reset_point`).
 fn reset_scope(process: Process) -> &'static str {
-    match process {
-        Process::Mono => "mono",
-        Process::Colour => "colour",
-    }
+    process.key()
 }
 
 fn unavailable_text(process: Process) -> (&'static str, &'static str) {
@@ -289,6 +319,10 @@ fn unavailable_text(process: Process) -> (&'static str, &'static str) {
         Process::Colour => (
             "Unavailable",
             "This style names a film or print stock this version doesn't have, so it can't be rendered. Choose another film or print.",
+        ),
+        Process::Pictorial => (
+            "Unavailable",
+            "This style names a plate, print process or paper this version doesn't have, so it can't be rendered. Choose another.",
         ),
     }
 }
@@ -422,6 +456,9 @@ pub struct App {
     style_popup: Option<(usize, Pos2)>,
     about: crate::about::About,
     theme: egui::ThemePreference,
+    /// Dials and neon radio buttons instead of sliders and segmented buttons, where an
+    /// area offers them (`widgets::controls`, `widgets::choice`).
+    dials: bool,
     #[cfg(target_os = "macos")]
     menu: Option<crate::menu::AppMenu>,
 
@@ -488,23 +525,18 @@ impl App {
         panels.resize(4, true);
 
         let store = StyleStore::load();
-        // `FILM_DARKROOM_SCREENSHOT_PROCESS=mono|colour` picks the process for a test shot.
-        let process = match std::env::var("FILM_DARKROOM_SCREENSHOT_PROCESS")
+        // `FILM_DARKROOM_SCREENSHOT_PROCESS=mono|colour|pictorial` picks the process for a
+        // test shot.
+        let process = std::env::var("FILM_DARKROOM_SCREENSHOT_PROCESS")
             .ok()
             .or_else(|| get(KEY_PROCESS))
-            .as_deref()
-        {
-            Some("mono") => Process::Mono,
-            _ => Process::Colour,
-        };
+            .and_then(|k| Process::from_key(&k))
+            .unwrap_or(Process::Colour);
         let last =
             |key| get(key).filter(|_| std::env::var_os("FILM_DARKROOM_SCREENSHOT").is_none());
         let mut stashed = HashMap::new();
-        for (p, key) in [
-            (Process::Mono, KEY_LAST_MONO),
-            (Process::Colour, KEY_LAST_COLOUR),
-        ] {
-            let name = last(key);
+        for p in Process::ALL {
+            let name = last(last_style_key(p));
             let found = store.entries.iter().enumerate().find(|(_, e)| {
                 e.style.process() == p && name.as_deref().is_none_or(|n| e.style.name() == n)
             });
@@ -599,6 +631,11 @@ impl App {
                 Some("light") => egui::ThemePreference::Light,
                 Some("dark") => egui::ThemePreference::Dark,
                 _ => egui::ThemePreference::System,
+            },
+            // `FILM_DARKROOM_SCREENSHOT_DIALS=1|0` shows dials (or sliders) for a test shot.
+            dials: match std::env::var("FILM_DARKROOM_SCREENSHOT_DIALS").ok() {
+                Some(v) => v == "1",
+                None => get(KEY_DIALS).as_deref() == Some("1"),
             },
             #[cfg(target_os = "macos")]
             menu: crate::menu::AppMenu::install(&cc.egui_ctx),
@@ -704,7 +741,7 @@ impl App {
         self.request_preview();
     }
 
-    /// Switch between colour and black and white. Each process keeps its own style and
+    /// Switch between colour, black and white and pictorial. Each process keeps its own style and
     /// unsaved edits while the other is shown.
     fn set_process(&mut self, process: Process) {
         if process == self.process {
@@ -1716,6 +1753,8 @@ impl App {
                     };
                     std::mem::replace(&mut s.grain, grain) != grain
                 }
+                // Pictorial prints have paper texture, not film grain.
+                Style::Pictorial(_) => false,
             };
             if changed {
                 self.draft_changed();
@@ -1752,6 +1791,8 @@ impl App {
             match &mut self.draft {
                 Style::Mono(s) => s.set_push_stops(stops),
                 Style::Colour(s) => s.push = stops,
+                // Plates are not pushed.
+                Style::Pictorial(_) => {}
             }
             self.draft_changed();
             self.detail_area = None;
@@ -1759,6 +1800,17 @@ impl App {
         let Some((path, started, requested)) = &mut self.screenshot else {
             return;
         };
+        // `FILM_DARKROOM_SCREENSHOT_WINDOW=w,h` sizes the window for the shot (points).
+        if let Some(size) = std::env::var("FILM_DARKROOM_SCREENSHOT_WINDOW")
+            .ok()
+            .and_then(|v| {
+                let (w, h) = v.split_once(',')?;
+                Some(egui::vec2(w.trim().parse().ok()?, h.trim().parse().ok()?))
+            })
+            && ctx.content_rect().size() != size
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+        }
         // `FILM_DARKROOM_SCREENSHOT_THEME=dark|light` and `…_VIEW=simple|detailed|photographers`
         // set the theme and workflow view for the shot (not saved: test runs don't persist).
         if let Some(theme) = std::env::var_os("FILM_DARKROOM_SCREENSHOT_THEME") {
@@ -1800,6 +1852,22 @@ impl App {
         {
             self.module = Module::Develop;
             widgets::open_all(ctx, &workflow::section_keys());
+            widgets::open_all(ctx, &["image"]);
+            // `FILM_DARKROOM_SCREENSHOT_INFO=1` also switches every section's information on.
+            if std::env::var_os("FILM_DARKROOM_SCREENSHOT_INFO").is_some() {
+                let keys = [
+                    "image",
+                    "film",
+                    "development",
+                    "compression",
+                    "light",
+                    "grain",
+                    "print",
+                ];
+                let info: Vec<String> = keys.iter().map(|k| format!("info.{k}")).collect();
+                let info: Vec<&str> = info.iter().map(String::as_str).collect();
+                widgets::open_all(ctx, &info);
+            }
         }
         if let Some(close) = &close {
             let keys: Vec<&str> = close.split(',').collect();
@@ -1872,6 +1940,11 @@ impl App {
                     "B&W",
                     "Black-and-white film: film, developer and darkroom print. Lists and previews the black-and-white styles (M switches).",
                 ),
+                (
+                    Process::Pictorial,
+                    "Pictorial",
+                    "Pictorialism: plates, soft-focus lenses and hand-made prints (platinum, gum, salt, cyanotype,\nbromoil, gravure), with burning, diffusion and brushwork. Lists its styles (M switches).",
+                ),
             ] {
                 if ui
                     .add(egui::Button::selectable(process == p, label))
@@ -1905,6 +1978,15 @@ impl App {
                     self.theme = next;
                     ui.ctx().set_theme(next);
                 }
+                let help = if self.dials {
+                    "Dials: the Image section shows dials and neon radio buttons. Click for sliders."
+                } else {
+                    "Sliders. Click to show dials and neon radio buttons in the Image section instead."
+                };
+                if widgets::icon_button(ui, Icon::Knob, self.dials, help).clicked() {
+                    self.dials = !self.dials;
+                }
+                widgets::set_dials(ui.ctx(), self.dials);
                 if self.exports_running > 0 {
                     ui.spinner();
                 }
@@ -2181,6 +2263,7 @@ impl App {
         let mut adjust_changed = false;
         let source = self.loaded.as_ref().map(|l| l.source.clone());
         egui::ScrollArea::vertical()
+            .id_salt("develop-scroll")
             .auto_shrink(false)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -2273,9 +2356,9 @@ impl App {
                 ui.add_space(4.0);
                 widgets::divider(ui);
 
-                widgets::section(ui, "image", "Image", true, |ui| {
+                widgets::section_with_info(ui, "image", "Image", true, |ui, info| {
                     adjust_changed =
-                        crate::image_panel::show(ui, &mut self.adjust, source.as_deref());
+                        crate::image_panel::show(ui, &mut self.adjust, source.as_deref(), info);
                 });
                 let before = self.draft.clone();
                 workflow::sections(ui, &mut self.draft, self.summary.as_ref());
@@ -2347,6 +2430,7 @@ impl App {
         ui.add_space(12.0);
         widgets::divider(ui);
         egui::ScrollArea::vertical()
+            .id_salt("styles-scroll")
             .auto_shrink(false)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -2399,6 +2483,10 @@ impl App {
                                     || s.name.clone(),
                                     |f| format!("{}\n\n{}", s.name, f.about),
                                 ),
+                            Style::Pictorial(s) => s.process_spec().map_or_else(
+                                |_| s.name.clone(),
+                                |p| format!("{}\n\n{}", s.name, p.about),
+                            ),
                         };
                         let resp = resp.on_hover_text(hover);
                         // "…" over the row's right end, shown on hover, selection or while open.
@@ -2983,10 +3071,12 @@ impl eframe::App for App {
                 )
             });
             if m {
-                self.set_process(match self.process {
-                    Process::Mono => Process::Colour,
-                    Process::Colour => Process::Mono,
-                });
+                // Colour → B&W → Pictorial → Colour, as the switch reads.
+                let i = Process::ALL
+                    .iter()
+                    .position(|&p| p == self.process)
+                    .unwrap_or(0);
+                self.set_process(Process::ALL[(i + 1) % Process::ALL.len()]);
             }
             if right {
                 self.step_image(1);
@@ -3010,28 +3100,9 @@ impl eframe::App for App {
         }
 
         egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
-        let mut show_browser = self.show_browser;
-        let panel_frame =
-            egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(0, 4));
-        // New id: the folder tree starts at its own default width, not the file list's.
-        egui::Panel::left("folders")
-            .frame(panel_frame)
-            .resizable(true)
-            .default_size(220.0)
-            .size_range(160.0..=420.0)
-            .show_collapsible(ui, &mut show_browser, |ui| self.browser_panel(ui));
-        self.show_browser = show_browser;
-        // The style gallery: a column beside the folder tree, as wide as its previews.
-        let mut show_gallery = self.show_gallery;
-        let gallery_w = gallery_width(self.gallery_tile_size().x);
-        egui::Panel::left("style_column")
-            .frame(
-                egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(0, 4)),
-            )
-            .resizable(false)
-            .exact_size(gallery_w)
-            .show_collapsible(ui, &mut show_gallery, |ui| self.gallery(ui));
-        self.show_gallery = show_gallery;
+        // The right-hand strip and drawer first, so they always get their full width: laid
+        // out after the folder tree and gallery, the drawer was squeezed and clipped in a
+        // narrow window.
         let tokens = Tokens::get(ctx);
         egui::Panel::right("tool_strip")
             .exact_size(48.0)
@@ -3042,18 +3113,64 @@ impl eframe::App for App {
                     .stroke(egui::Stroke::new(1.0, tokens.divider)),
             )
             .show(ui, |ui| self.tool_strip(ui));
-        let mut show_styles = self.show_styles;
         let tools_frame = egui::Frame::side_top_panel(ui.style()).inner_margin(0);
-        egui::Panel::right("tools")
-            .frame(tools_frame)
+        // A fixed width, so the drawer always opens the same and the Develop sections can be
+        // laid out for it (five dials across a row).
+        // No slide animation: a part-slid drawer clips its content (it showed cut off when
+        // switching between Develop and Styles), and the drawer always opens at one width.
+        if self.show_styles {
+            egui::Panel::right("tools")
+                .frame(tools_frame)
+                .resizable(false)
+                .exact_size(TOOLS_W)
+                .show(ui, |ui| {
+                    // Contents draw in a fixed box that can't widen the panel: a too-wide
+                    // row (a long style name) used to move the drawer's edge, and the photo
+                    // column, sized from that edge, then painted over the drawer.
+                    let rect = ui.max_rect();
+                    let mut inner = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(rect)
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                    );
+                    inner.shrink_clip_rect(rect);
+                    match self.module {
+                        Module::Develop => self.develop_panel(&mut inner),
+                        Module::Styles => self.styles_panel(&mut inner),
+                    }
+                    ui.allocate_rect(rect, Sense::hover());
+                });
+        } else {
+            // Keep the ids of later widgets the same whether the drawer is shown or not.
+            ui.skip_ahead_auto_ids(1);
+        }
+        let mut show_browser = self.show_browser;
+        let panel_frame =
+            egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(0, 4));
+        // The folder tree may only grow as far as leaves the photo its minimum width, so the
+        // middle column never gets squeezed until it spills over the drawer.
+        let gallery_w = gallery_width(self.gallery_tile_size().x);
+        let gallery_room = if self.show_gallery { gallery_w } else { 0.0 };
+        let folders_max = (ui.available_width() - gallery_room - MIN_PHOTO_W).clamp(160.0, 420.0);
+        // New id: the folder tree starts at its own default width, not the file list's.
+        egui::Panel::left("folders")
+            .frame(panel_frame)
             .resizable(true)
-            .default_size(290.0)
-            .size_range(260.0..=480.0)
-            .show_collapsible(ui, &mut show_styles, |ui| match self.module {
-                Module::Develop => self.develop_panel(ui),
-                Module::Styles => self.styles_panel(ui),
-            });
-        self.show_styles = show_styles;
+            .default_size(220.0)
+            .size_range(160.0..=folders_max)
+            .show_collapsible(ui, &mut show_browser, |ui| self.browser_panel(ui));
+        self.show_browser = show_browser;
+        // The style gallery: a column beside the folder tree, as wide as its previews.
+        let mut show_gallery = self.show_gallery;
+        egui::Panel::left("style_column")
+            .frame(
+                egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(0, 4)),
+            )
+            .resizable(false)
+            .exact_size(gallery_w)
+            .show_collapsible(ui, &mut show_gallery, |ui| self.gallery(ui));
+        self.show_gallery = show_gallery;
+
         // The image strip sits at the very bottom, the toolbar above it.
         let mut show_filmstrip = self.show_filmstrip;
         egui::Panel::bottom("filmstrip")
@@ -3229,6 +3346,7 @@ impl eframe::App for App {
             egui::ThemePreference::System => "system",
         };
         storage.set_string(KEY_THEME, theme.into());
+        storage.set_string(KEY_DIALS, if self.dials { "1" } else { "0" }.into());
         let flag_str = |b: bool| if b { "1" } else { "0" }.to_string();
         storage.set_string(KEY_BROWSER_BITMAPS, flag_str(self.browser_filter.bitmaps));
         storage.set_string(KEY_UPDATE_AUTO, flag_str(self.update_auto));
@@ -3256,18 +3374,9 @@ impl eframe::App for App {
         if let Ok(json) = serde_json::to_string(&self.export) {
             storage.set_string(KEY_EXPORT, json);
         }
-        storage.set_string(
-            KEY_PROCESS,
-            match self.process {
-                Process::Mono => "mono",
-                Process::Colour => "colour",
-            }
-            .into(),
-        );
-        for (p, key) in [
-            (Process::Mono, KEY_LAST_MONO),
-            (Process::Colour, KEY_LAST_COLOUR),
-        ] {
+        storage.set_string(KEY_PROCESS, self.process.key().into());
+        for p in Process::ALL {
+            let key = last_style_key(p);
             let index = if p == self.process {
                 Some(self.current)
             } else {

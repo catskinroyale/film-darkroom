@@ -139,17 +139,17 @@ fn developer_spec(id: &str) -> Option<DeveloperSpec> {
     let fog = |f0, f1_per_min| FogModel { f0, f1_per_min };
     #[rustfmt::skip]
     let spec = match canonical_developer(id) {
-        "d76-stock" => DeveloperSpec { alpha_per_c: 0.087, speed_shift_log_h: 0.0, kappa_stand: 0.15, fog: fog(0.04, 0.004), adjacency: 0.04, m_dev: 0.90 },
-        "d76-1+1" => DeveloperSpec { alpha_per_c: 0.055, speed_shift_log_h: 0.0, kappa_stand: 0.30, fog: fog(0.04, 0.003), adjacency: 0.08, m_dev: 0.98 },
-        "d96-stock" => DeveloperSpec { alpha_per_c: 0.087, speed_shift_log_h: 0.0, kappa_stand: 0.20, fog: fog(0.04, 0.004), adjacency: 0.05, m_dev: 0.95 },
-        "hc110-b" => DeveloperSpec { alpha_per_c: 0.098, speed_shift_log_h: 0.0, kappa_stand: 0.30, fog: fog(0.05, 0.006), adjacency: 0.10, m_dev: 1.00 },
-        "hc110-e" => DeveloperSpec { alpha_per_c: 0.095, speed_shift_log_h: 0.0, kappa_stand: 0.40, fog: fog(0.05, 0.005), adjacency: 0.12, m_dev: 1.00 },
-        "hc110-h" => DeveloperSpec { alpha_per_c: 0.093, speed_shift_log_h: 0.0, kappa_stand: 0.50, fog: fog(0.05, 0.004), adjacency: 0.14, m_dev: 1.02 },
-        "hc110-g" => DeveloperSpec { alpha_per_c: 0.090, speed_shift_log_h: 0.0, kappa_stand: 0.70, fog: fog(0.04, 0.003), adjacency: 0.18, m_dev: 1.05 },
-        "rodinal-1+25" => DeveloperSpec { alpha_per_c: 0.09, speed_shift_log_h: 0.05, kappa_stand: 0.35, fog: fog(0.03, 0.003), adjacency: 0.20, m_dev: 1.35 },
-        "rodinal-1+50" => DeveloperSpec { alpha_per_c: 0.09, speed_shift_log_h: 0.10, kappa_stand: 0.50, fog: fog(0.03, 0.002), adjacency: 0.25, m_dev: 1.30 },
-        "fx55-1+9" => DeveloperSpec { alpha_per_c: 0.09, speed_shift_log_h: -0.15, kappa_stand: 0.30, fog: fog(0.04, 0.004), adjacency: 0.15, m_dev: 0.95 },
-        "rodinal-1+100" => DeveloperSpec { alpha_per_c: 0.09, speed_shift_log_h: 0.15, kappa_stand: 0.90, fog: fog(0.03, 0.001), adjacency: 0.30, m_dev: 1.25 },
+        "d76-stock" => DeveloperSpec { alpha_per_c: 0.087, speed_shift_log_h: 0.0, kappa_stand: 0.075, fog: fog(0.04, 0.004), adjacency: 0.04, m_dev: 0.90 },
+        "d76-1+1" => DeveloperSpec { alpha_per_c: 0.055, speed_shift_log_h: 0.0, kappa_stand: 0.15, fog: fog(0.04, 0.003), adjacency: 0.08, m_dev: 0.98 },
+        "d96-stock" => DeveloperSpec { alpha_per_c: 0.087, speed_shift_log_h: 0.0, kappa_stand: 0.1, fog: fog(0.04, 0.004), adjacency: 0.05, m_dev: 0.95 },
+        "hc110-b" => DeveloperSpec { alpha_per_c: 0.098, speed_shift_log_h: 0.0, kappa_stand: 0.15, fog: fog(0.05, 0.006), adjacency: 0.10, m_dev: 1.00 },
+        "hc110-e" => DeveloperSpec { alpha_per_c: 0.095, speed_shift_log_h: 0.0, kappa_stand: 0.2, fog: fog(0.05, 0.005), adjacency: 0.12, m_dev: 1.00 },
+        "hc110-h" => DeveloperSpec { alpha_per_c: 0.093, speed_shift_log_h: 0.0, kappa_stand: 0.25, fog: fog(0.05, 0.004), adjacency: 0.14, m_dev: 1.02 },
+        "hc110-g" => DeveloperSpec { alpha_per_c: 0.090, speed_shift_log_h: 0.0, kappa_stand: 0.35, fog: fog(0.04, 0.003), adjacency: 0.18, m_dev: 1.05 },
+        "rodinal-1+25" => DeveloperSpec { alpha_per_c: 0.09, speed_shift_log_h: 0.05, kappa_stand: 0.175, fog: fog(0.03, 0.003), adjacency: 0.20, m_dev: 1.35 },
+        "rodinal-1+50" => DeveloperSpec { alpha_per_c: 0.09, speed_shift_log_h: 0.10, kappa_stand: 0.25, fog: fog(0.03, 0.002), adjacency: 0.25, m_dev: 1.30 },
+        "fx55-1+9" => DeveloperSpec { alpha_per_c: 0.09, speed_shift_log_h: -0.15, kappa_stand: 0.15, fog: fog(0.04, 0.004), adjacency: 0.15, m_dev: 0.95 },
+        "rodinal-1+100" => DeveloperSpec { alpha_per_c: 0.09, speed_shift_log_h: 0.15, kappa_stand: 0.45, fog: fog(0.03, 0.001), adjacency: 0.30, m_dev: 1.25 },
         _ => return None,
     };
     Some(spec)

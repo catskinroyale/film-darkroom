@@ -6,16 +6,24 @@ use eframe::egui;
 use fd_raw::{Highlights, RawAdjust, WhiteBalance};
 
 use crate::source::Source;
-use crate::widgets::{self, Icon, Segment, SliderSpec, inset};
+use crate::widgets::{self, Segment, SliderSpec, inset};
 
 mod help {
     pub const EXPOSURE: &str = "Brightens or darkens the scene before it reaches the film, in stops.\nUse it to correct the camera's exposure; film exposure and push are set in the process sections.";
     pub const CONTRAST: &str = "Scene contrast before the film, around mid-grey, like changing the lighting ratio.\nThe film and print still shape the result; choose a paper grade or print stock for print contrast.";
     pub const DEFRINGE: &str = "Removes coloured fringes (yellow, blue, purple or green) along bright, high-contrast edges,\nfrom the lens's chromatic aberration. Brightness is kept; only colour at strong edges is neutralised.";
+    pub const TONE: &str = "Scene brightness by range, before the film, like lighting or reflectors: the film and print still\nshape the result. A global curve in stops from mid-grey, which stays put.";
+    pub const TONE_HIGHLIGHTS: &str = "Brightens or darkens the bright tones (about 0–5 stops over mid-grey) by up to 1½ stops.\nNegative pulls back bright skies and lit surfaces.";
+    pub const TONE_SHADOWS: &str = "Brightens or darkens the dark tones (about 0–5 stops under mid-grey) by up to 1½ stops.\nPositive opens up shadow detail.";
+    pub const TONE_WHITES: &str =
+        "Moves the brightest tones (from 1½ stops over mid-grey, fully above 4) by up to a stop.";
+    pub const TONE_BLACKS: &str =
+        "Moves the darkest tones (from 3½ stops under mid-grey, fully below 6) by up to a stop.";
     pub const AUTO_EXPOSURE: &str =
         "Set exposure like an averaging meter: the scene's average brightness becomes mid-grey.";
     pub const WB: &str = "Which light counts as neutral. Colour film is treated as balanced (or filtered) for it;\nblack-and-white film turns colours into greys, so it changes which tones come out lighter or darker.\nTo see tungsten film's blue cast in daylight, choose Daylight here with a T film.";
     pub const TEMP: &str = "Colour temperature of the light in kelvin: lower for warm tungsten light, higher for shade.";
+    pub const TEMP_TINT: &str = "Your own colour temperature and tint, instead of a preset.";
     pub const TINT: &str =
         "Green–magenta balance of the light; corrects fluorescent and mixed lighting.";
     pub const HIGHLIGHTS: &str = "What to do where the sensor clipped.";
@@ -115,6 +123,29 @@ const CONTRAST: SliderSpec = SliderSpec {
     log: false,
 };
 
+/// A −100…+100 tone control.
+const fn tone(id: &'static str, label: &'static str, help: &'static str) -> SliderSpec<'static> {
+    SliderSpec {
+        id,
+        label,
+        help,
+        min: -100.0,
+        max: 100.0,
+        default: 0.0,
+        step: 1.0,
+        decimals: 0,
+        suffix: "",
+        signed: true,
+        log: false,
+    }
+}
+
+const TONE_HIGHLIGHTS: SliderSpec =
+    tone("image.tone_highlights", "Highlights", help::TONE_HIGHLIGHTS);
+const TONE_SHADOWS: SliderSpec = tone("image.tone_shadows", "Shadows", help::TONE_SHADOWS);
+const TONE_WHITES: SliderSpec = tone("image.tone_whites", "Whites", help::TONE_WHITES);
+const TONE_BLACKS: SliderSpec = tone("image.tone_blacks", "Blacks", help::TONE_BLACKS);
+
 const TEMP: SliderSpec = SliderSpec {
     id: "image.temp",
     label: "Temperature",
@@ -144,12 +175,20 @@ const TINT: SliderSpec = SliderSpec {
 };
 
 /// The Image section's content. Returns true when `adjust` changed.
-pub fn show(ui: &mut egui::Ui, adjust: &mut RawAdjust, source: Option<&Source>) -> bool {
+pub fn show(
+    ui: &mut egui::Ui,
+    adjust: &mut RawAdjust,
+    source: Option<&Source>,
+    info: bool,
+) -> bool {
     let before = *adjust;
     let Some(source) = source else {
         widgets::note(ui, "No image open", "");
         return false;
     };
+    if info {
+        info_pane(ui, adjust, source);
+    }
 
     inset(ui, |ui| {
         ui.horizontal(|ui| {
@@ -182,9 +221,28 @@ pub fn show(ui: &mut egui::Ui, adjust: &mut RawAdjust, source: Option<&Source>) 
         });
     });
     ui.add_space(4.0);
-    widgets::slider(ui, &EXPOSURE, &mut adjust.exposure_ev, true);
-    widgets::slider(ui, &CONTRAST, &mut adjust.contrast, true);
-    widgets::slider(ui, &DEFRINGE, &mut adjust.defringe, true);
+    widgets::controls(
+        ui,
+        &mut [
+            (&EXPOSURE, &mut adjust.exposure_ev, true),
+            (&CONTRAST, &mut adjust.contrast, true),
+            (&DEFRINGE, &mut adjust.defringe, true),
+        ],
+        3,
+    );
+    widgets::subsection(ui, "Tone", help::TONE, |ui| {
+        let t = &mut adjust.tone;
+        widgets::controls(
+            ui,
+            &mut [
+                (&TONE_HIGHLIGHTS, &mut t.highlights, true),
+                (&TONE_SHADOWS, &mut t.shadows, true),
+                (&TONE_WHITES, &mut t.whites, true),
+                (&TONE_BLACKS, &mut t.blacks, true),
+            ],
+            4,
+        );
+    });
 
     let raw = source.raw();
     let colour = raw.is_some_and(|p| !p.info.monochrome);
@@ -207,52 +265,118 @@ pub fn show(ui: &mut egui::Ui, adjust: &mut RawAdjust, source: Option<&Source>) 
             help: wb_help(wb),
         })
         .collect();
-    if let Some(i) = widgets::segmented(ui, &presets, 3) {
+    if let Some(i) = widgets::choice(ui, &presets, 3) {
         adjust.white_balance = WhiteBalance::PRESETS[i];
     }
-    widgets::flyout(
-        ui,
-        "image.wb-detail",
-        "Temperature & highlights",
-        "Set your own colour temperature and tint, and how clipped highlights are handled",
-        Icon::Thermometer,
-        |ui| {
-            let (shown_temp, shown_tint) = photo.temp_tint_for(adjust.white_balance);
-            let (mut temp, mut tint) = (shown_temp, shown_tint);
-            let t = widgets::slider(ui, &TEMP, &mut temp, true);
-            let n = widgets::slider(ui, &TINT, &mut tint, true);
-            // Only a real move counts: drawing must never turn "As shot" into Custom.
-            let moved = (temp - shown_temp).abs() > 0.5 || (tint - shown_tint).abs() > 0.5;
-            if (t || n) && moved {
-                adjust.white_balance = WhiteBalance::Custom {
-                    temp: temp.round(),
-                    tint: tint.round(),
-                };
-            }
-            widgets::subtitle(ui, "Highlights", help::HIGHLIGHTS);
-            let options = [
-                Segment {
-                    label: "Reconstruct",
-                    selected: adjust.highlights == Highlights::Reconstruct,
-                    enabled: true,
-                    help: help::RECONSTRUCT,
-                },
-                Segment {
-                    label: "Clip",
-                    selected: adjust.highlights == Highlights::Clip,
-                    enabled: true,
-                    help: help::CLIP,
-                },
-            ];
-            match widgets::segmented(ui, &options, 2) {
-                Some(0) => adjust.highlights = Highlights::Reconstruct,
-                Some(_) => adjust.highlights = Highlights::Clip,
-                None => {}
-            }
-        },
-    );
+    widgets::subsection(ui, "Temperature & tint", help::TEMP_TINT, |ui| {
+        temperature_and_highlights(ui, adjust, photo)
+    });
 
     *adjust != before
+}
+
+/// Your own temperature and tint, then how clipped highlights are handled.
+fn temperature_and_highlights(ui: &mut egui::Ui, adjust: &mut RawAdjust, photo: &fd_raw::RawPhoto) {
+    let (shown_temp, shown_tint) = photo.temp_tint_for(adjust.white_balance);
+    let (mut temp, mut tint) = (shown_temp, shown_tint);
+    let changed = widgets::controls(
+        ui,
+        &mut [(&TEMP, &mut temp, true), (&TINT, &mut tint, true)],
+        2,
+    );
+    // Only a real move counts: drawing must never turn "As shot" into Custom.
+    let moved = (temp - shown_temp).abs() > 0.5 || (tint - shown_tint).abs() > 0.5;
+    if changed && moved {
+        adjust.white_balance = WhiteBalance::Custom {
+            temp: temp.round(),
+            tint: tint.round(),
+        };
+    }
+    widgets::subtitle(ui, "Highlights", help::HIGHLIGHTS);
+    let options = [
+        Segment {
+            label: "Reconstruct",
+            selected: adjust.highlights == Highlights::Reconstruct,
+            enabled: true,
+            help: help::RECONSTRUCT,
+        },
+        Segment {
+            label: "Clip",
+            selected: adjust.highlights == Highlights::Clip,
+            enabled: true,
+            help: help::CLIP,
+        },
+    ];
+    match widgets::choice(ui, &options, 2) {
+        Some(0) => adjust.highlights = Highlights::Reconstruct,
+        Some(_) => adjust.highlights = Highlights::Clip,
+        None => {}
+    }
+}
+
+/// The Image section's information: the capture and what is set here.
+fn info_pane(ui: &mut egui::Ui, adjust: &RawAdjust, source: &Source) {
+    let (capture, detail, warning) = capture_summary(source);
+    widgets::info_pane(ui, |ui| {
+        widgets::info_row(ui, "Capture", capture);
+        widgets::info_row(ui, "File", detail.lines().next().unwrap_or(""));
+        widgets::info_row(
+            ui,
+            "Exposure",
+            format!(
+                "{} · contrast {} · defringe {}",
+                EXPOSURE.format(adjust.exposure_ev),
+                CONTRAST.format(adjust.contrast),
+                DEFRINGE.format(adjust.defringe)
+            ),
+        );
+        let t = &adjust.tone;
+        let tone = if t.is_neutral() {
+            "As shot".to_string()
+        } else {
+            format!(
+                "highlights {} · shadows {} · whites {} · blacks {}",
+                TONE_HIGHLIGHTS.format(t.highlights),
+                TONE_SHADOWS.format(t.shadows),
+                TONE_WHITES.format(t.whites),
+                TONE_BLACKS.format(t.blacks)
+            )
+        };
+        widgets::info_row(ui, "Tone", tone);
+        let colour = source.raw().filter(|p| !p.info.monochrome);
+        let wb = match colour {
+            Some(photo) => {
+                let (temp, tint) = photo.temp_tint_for(adjust.white_balance);
+                format!(
+                    "{} · {} · tint {}",
+                    adjust.white_balance.label(),
+                    TEMP.format(temp),
+                    TINT.format(tint)
+                )
+            }
+            None => "None (no colour to balance)".into(),
+        };
+        widgets::info_row(ui, "White balance", wb);
+        if colour.is_some() {
+            let highlights = match adjust.highlights {
+                Highlights::Reconstruct => "Reconstructed from unclipped channels",
+                Highlights::Clip => "Clipped to white",
+            };
+            widgets::info_row(ui, "Highlights", highlights);
+        }
+        widgets::info_row(
+            ui,
+            "Rotation",
+            format!("{}°", u32::from(adjust.rotation) * 90),
+        );
+        if let Some(w) = warning {
+            widgets::info_text(ui, w);
+        }
+        widgets::info_text(
+            ui,
+            "Scene adjustments made before the film: tone and colour rendering are left to the film and print.",
+        );
+    });
 }
 
 /// Exposure that puts the scene's log-average luminance at 18 %.

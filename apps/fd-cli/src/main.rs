@@ -1,11 +1,12 @@
-//! `film`: render photos through colour and black-and-white film styles from the command
-//! line.
+//! `film`: render photos through colour, black-and-white and pictorial styles from the
+//! command line.
 //!
 //! ```sh
 //! film styles                                     # built-in styles, films, developers, prints
 //! film render photo.NEF --style "Portra 400 · scan" --out portra.jpg
 //! film render photo.NEF --style "Tri-X · D-76" --push 2 --grade 3 --out trix.tif
 //! film render photo.NEF --film ektar-100 --print endura --edge 2000 --out ektar.jpg
+//! film render photo.NEF --style "Gum over platinum" --film blue-sensitive --out gum.jpg
 //! film sheet photo.NEF --process mono --out sheet.jpg   # every built-in style on one sheet
 //! film variations --input chart --out study/       # black-and-white process study (HTML)
 //! ```
@@ -24,7 +25,7 @@ use fd_profiles::{Output, Process, Style, builtin_styles};
 #[command(
     name = "film",
     version,
-    about = "Colour and black-and-white film emulation"
+    about = "Colour, black-and-white and pictorial film emulation"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -35,6 +36,7 @@ struct Cli {
 enum ProcessArg {
     Colour,
     Mono,
+    Pictorial,
 }
 
 impl From<ProcessArg> for Process {
@@ -42,10 +44,13 @@ impl From<ProcessArg> for Process {
         match p {
             ProcessArg::Colour => Process::Colour,
             ProcessArg::Mono => Process::Mono,
+            ProcessArg::Pictorial => Process::Pictorial,
         }
     }
 }
 
+// Parsed once at start-up: the size difference between commands doesn't matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 enum Command {
     /// List built-in styles, films, developers, papers and print stocks.
@@ -58,10 +63,11 @@ enum Command {
         #[arg(long)]
         style: Option<String>,
         /// Film id, overriding the style's (a black-and-white film picks a black-and-white
-        /// style, a colour film a colour one).
+        /// style, a colour film a colour one, a plate a pictorial one).
         #[arg(long)]
         film: Option<String>,
-        /// Print: a colour print stock id, or a black-and-white paper id.
+        /// Print: a colour print stock id, a black-and-white paper id, or a pictorial print
+        /// process id (which brings its own paper).
         #[arg(long)]
         print: Option<String>,
         /// Developer id (black and white).
@@ -82,6 +88,10 @@ enum Command {
         /// Multiplier on the film's interlayer effect (colour).
         #[arg(long)]
         interlayer: Option<f64>,
+        /// How a pictorial print was worked: e.g. brushed, floated, running (gum),
+        /// tray, glycerine (platinum), hard-ink, soft-ink (bromoil).
+        #[arg(long)]
+        working: Option<String>,
         /// Long edge of the output in pixels (default: full size).
         #[arg(long)]
         edge: Option<usize>,
@@ -100,7 +110,7 @@ enum Command {
     /// Render every built-in style small and lay them out on one contact sheet.
     Sheet {
         input: PathBuf,
-        /// Only this process's styles (default: both).
+        /// Only this process's styles (default: all).
         #[arg(long, value_enum)]
         process: Option<ProcessArg>,
         /// Long edge of each frame.
@@ -181,6 +191,8 @@ fn film_process(id: &str) -> Option<Process> {
         .any(|f| f.id == id)
     {
         Some(Process::Colour)
+    } else if fd_profiles::pictorial::PLATES.iter().any(|p| p.id == id) {
+        Some(Process::Pictorial)
     } else {
         None
     }
@@ -219,8 +231,12 @@ fn apply_overrides(
     ev: Option<f64>,
     compression: Option<f64>,
     interlayer: Option<f64>,
+    working: Option<String>,
 ) -> Result<Style, String> {
     let colour_only = |what: &str| format!("{what} applies to colour styles only");
+    if working.is_some() && style.process() != fd_profiles::Process::Pictorial {
+        return Err("--working applies to pictorial styles only".into());
+    }
     let mono_only = |what: &str| format!("{what} applies to black-and-white styles only");
     match &mut style {
         Style::Mono(s) => {
@@ -275,6 +291,44 @@ fn apply_overrides(
                 return Err(mono_only("--grade"));
             }
         }
+        Style::Pictorial(s) => {
+            if let Some(f) = film {
+                s.plate = f;
+            }
+            if let Some(p) = print {
+                if fd_profiles::pictorial::PROCESSES.iter().all(|q| q.id != p) {
+                    return Err(format!("unknown print process {p:?}; see `film styles`"));
+                }
+                s.set_process(&p);
+            }
+            if let Some(id) = working {
+                let process = s.process_spec().map_err(|e| e.to_string())?;
+                if process.workings.iter().all(|w| w.id != id) {
+                    let known: Vec<&str> = process.workings.iter().map(|w| w.id).collect();
+                    return Err(format!(
+                        "{} has no working {id:?}; choose from {}",
+                        process.name,
+                        known.join(", ")
+                    ));
+                }
+                s.working = id;
+            }
+            if let Some(ev) = ev {
+                s.ev_compensation = ev;
+            }
+            let not_pictorial = |what: &str| format!("{what} does not apply to pictorial styles");
+            for (given, what) in [
+                (developer.is_some(), "--developer"),
+                (grade.is_some(), "--grade"),
+                (push.is_some(), "--push"),
+                (compression.is_some(), "--compression"),
+                (interlayer.is_some(), "--interlayer"),
+            ] {
+                if given {
+                    return Err(not_pictorial(what));
+                }
+            }
+        }
     }
     Ok(style)
 }
@@ -282,7 +336,7 @@ fn apply_overrides(
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     match Cli::parse().command {
         Command::Styles => {
-            for process in [Process::Colour, Process::Mono] {
+            for process in Process::ALL {
                 println!("{} styles:", process.label());
                 for s in builtin_styles().iter().filter(|s| s.process() == process) {
                     println!("  {}", s.name());
@@ -309,6 +363,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             for (id, name) in fd_profiles::mono::papers() {
                 println!("  {id:<16} {name}");
             }
+            println!("\nPictorial plates (illustrative):");
+            for p in fd_profiles::pictorial::PLATES {
+                println!("  {:<18} {}", p.id, p.name);
+            }
+            println!("\nPictorial print processes (illustrative):");
+            for p in fd_profiles::pictorial::PROCESSES {
+                println!("  {:<18} {}", p.id, p.name);
+            }
         }
         Command::Render {
             input,
@@ -321,6 +383,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             ev,
             compression,
             interlayer,
+            working,
             edge,
             exposure,
             defringe,
@@ -356,6 +419,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 ev,
                 compression,
                 interlayer,
+                working,
             )?;
             let scene = load(&input, edge, exposure, defringe)?;
             if original {

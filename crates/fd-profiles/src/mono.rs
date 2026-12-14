@@ -35,6 +35,10 @@ pub enum AgitationSpec {
     Stand,
 }
 
+/// The agitation the published development times assume: small tank, every 30 s
+/// (`data/development/times.csv`).
+const PUBLISHED_AGITATION: Agitation = Agitation::Intermittent { interval_s: 30.0 };
+
 impl From<AgitationSpec> for Agitation {
     fn from(a: AgitationSpec) -> Self {
         match a {
@@ -228,15 +232,59 @@ impl Style {
     }
 
     pub fn processing(&self) -> ProcessingConditions {
+        let agitation: Agitation = self.development.agitation.into();
+        let time_min = match self.development.time_min {
+            Some(t) => t,
+            None => {
+                let published = self.recommended_time().map_or(7.0, |t| t.time_min);
+                if agitation.index() < PUBLISHED_AGITATION.index() {
+                    self.reduced_agitation_time(published, agitation)
+                } else {
+                    published
+                }
+            }
+        };
         ProcessingConditions {
-            time_min: self
-                .development
-                .time_min
-                .or_else(|| self.recommended_time().map(|t| t.time_min))
-                .unwrap_or(7.0),
+            time_min,
             temperature_c: self.development.temperature_c,
-            agitation: self.development.agitation.into(),
+            agitation,
         }
+    }
+
+    /// The development time with less agitation than the published times assume (semi-stand,
+    /// stand): long enough that the metered mid-grey reaches the density the published time
+    /// gives it with 30-second agitation. Real stand development runs several times the
+    /// normal time; at the normal time it gives a thin, flat negative. The longer time
+    /// brings the effects with it: compensated highlights, more grain and, on films whose
+    /// curve moves with development, more shadow speed.
+    fn reduced_agitation_time(&self, published_min: f64, agitation: Agitation) -> f64 {
+        let Ok((_, calibration)) = self.combination() else {
+            return published_min;
+        };
+        let at = |time_min: f64, agitation: Agitation| {
+            let state = calibration.resolve(&ProcessingConditions {
+                time_min,
+                temperature_c: self.development.temperature_c,
+                agitation,
+            });
+            calibration.net_density(self.grey_log_h(), &state) - state.fog
+        };
+        let target = at(published_min, PUBLISHED_AGITATION);
+        // Mid-grey density rises with time; search up to ten times the published time.
+        let (mut lo, mut hi) = (published_min, 10.0 * published_min);
+        if at(hi, agitation) < target {
+            return hi;
+        }
+        for _ in 0..40 {
+            let mid = 0.5 * (lo + hi);
+            if at(mid, agitation) < target {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        // Whole quarter-minutes, as a darkroom timer would be set.
+        (hi * 4.0).round() / 4.0
     }
 
     /// Print settings. The printer prints for the shadows: the enlarger exposure puts the
@@ -263,8 +311,13 @@ impl Style {
         };
         if let (Ok((_, calibration)), Some(normal_time)) = (self.combination(), self.normal_time())
         {
+            // Normal development is the published time with the agitation the times assume,
+            // whatever this style's agitation: with less agitation the negative is held to
+            // that standard, so stand development changes the print rather than the printer
+            // re-normalising it away.
             let normal = calibration.resolve(&ProcessingConditions {
                 time_min: normal_time,
+                agitation: PUBLISHED_AGITATION,
                 ..self.processing()
             });
             let actual = calibration.resolve(&self.processing());

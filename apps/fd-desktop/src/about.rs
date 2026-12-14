@@ -112,7 +112,7 @@ impl About {
                         ui.heading("Film Darkroom");
                         ui.label(format!("Version {}", version::full()))
                             .on_hover_text("Semantic version (MAJOR.MINOR.PATCH) and the git commit of this build.");
-                        ui.label(egui::RichText::new("Colour and black-and-white film, developer and darkroom emulation.").weak());
+                        ui.label(egui::RichText::new("Colour, black-and-white and pictorial film, developer and darkroom emulation.").weak());
                         if ui
                             .small_button("Check for Updates…")
                             .on_hover_text("Ask GitHub whether a newer version has been released")
@@ -126,8 +126,9 @@ impl About {
                     egui::RichText::new(
                         "Black and white: Tri-X and T-Max are fitted to Kodak's published curves and Ilford films \
                          approximated from Ilford's; other films are illustrative. Colour: every film and print stock \
-                         is illustrative, its parameters chosen to give the character photographers describe. All are \
-                         emulations, not measurements of the named products.",
+                         is illustrative, its parameters chosen to give the character photographers describe. Pictorial: \
+                         every plate, print process and paper is illustrative. All are emulations, not measurements of \
+                         the named products.",
                     )
                     .small()
                     .weak(),

@@ -6,12 +6,13 @@
 //! film sees the image, and converts the result to the engine's working space
 //! (scene-linear Rec.709 primaries, D65).
 //!
-//! Only scene-referred edits belong here: exposure, white balance, highlight handling
-//! and orientation. Tone (contrast, highlights/shadows) is the job of the film,
-//! print and dyes, so it is deliberately not offered.
+//! Only scene-referred edits belong here: exposure, white balance, highlight handling,
+//! orientation, and scene tone (contrast; highlights, shadows, whites and blacks), which
+//! acts like the lighting before the film: the film, print and dyes still render it.
 //!
-//! Known gap: Nikon High Efficiency NEFs (HE / HE★, JPEG XS) cannot be decoded and are
-//! reported as unsupported; shoot lossless compressed NEF.
+//! Known gaps: Nikon High Efficiency NEFs (HE / HE★, JPEG XS) and uncompressed NEFs from Z
+//! cameras cannot be decoded and are reported as unsupported, with the decoder's reason;
+//! shoot lossless compressed NEF. See the README's "Nikon raw files" table.
 
 use std::path::Path;
 
@@ -40,12 +41,25 @@ pub fn is_raw(path: &Path) -> bool {
 pub enum RawFileError {
     #[error("cannot read {0}: {1}")]
     Io(String, std::io::Error),
-    #[error(
-        "this raw variant isn't supported ({0}). Nikon High Efficiency (HE/HE★) NEFs can't be decoded yet: set the camera to lossless compressed NEF"
-    )]
+    /// The decoder's own reason, plus advice for the cases we know (see `unsupported_hint`).
+    #[error("this raw variant isn't supported: {0}{hint}", hint = unsupported_hint(.0))]
     Unsupported(String),
     #[error("cannot decode raw file: {0}")]
     Decode(String),
+}
+
+/// Advice to follow the decoder's reason for refusing a raw file, for the cases where the
+/// reason alone doesn't say what to do. The decoder's High Efficiency reason already says
+/// to shoot lossless compressed, so it gets none.
+fn unsupported_hint(reason: &str) -> &'static str {
+    if reason.contains("without a linearization table") {
+        // Z-series bodies tag uncompressed data as Nikon-compressed with no table; the
+        // pinned decoder predates the fix (TODO.md).
+        ". If this is an uncompressed NEF from a Nikon Z camera, it isn't supported yet: \
+         set the camera to lossless compressed NEF"
+    } else {
+        ""
+    }
 }
 
 /// White balance: which light renders as neutral.
@@ -135,6 +149,92 @@ pub struct RawAdjust {
     /// colour) along high-contrast edges by pulling their colour towards neutral.
     #[serde(default)]
     pub defringe: f64,
+    /// Scene tone by range: highlights, shadows, whites and blacks.
+    #[serde(default)]
+    pub tone: ToneAdjust,
+}
+
+/// Scene tone by range, each −100…+100 (0 leaves the scene alone). A global curve on
+/// luminance in stops from mid-grey, applied before the film: positive brightens that
+/// range, negative darkens it. Colour ratios are kept, as with contrast.
+///
+/// | Control    | Range (stops from mid-grey)        | At ±100      |
+/// |------------|------------------------------------|--------------|
+/// | Blacks     | full below −6, fading out by −3.5  | ±1 stop      |
+/// | Shadows    | −5.5 … 0, peak at −2.75            | ±1.5 stops   |
+/// | Highlights | 0 … +5.5, peak at +2.75            | ±1.5 stops   |
+/// | Whites     | from +1.5, full above +4           | ±1 stop      |
+///
+/// Mid-grey stays where it is. The four act one after another, each a monotone map, so
+/// tones never cross.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToneAdjust {
+    pub highlights: f64,
+    pub shadows: f64,
+    pub whites: f64,
+    pub blacks: f64,
+}
+
+impl ToneAdjust {
+    pub fn is_neutral(&self) -> bool {
+        self.highlights == 0.0 && self.shadows == 0.0 && self.whites == 0.0 && self.blacks == 0.0
+    }
+
+    /// The new log2 luminance relative to mid-grey for `x` (stops from mid-grey).
+    pub fn map_stops(&self, x: f32) -> f32 {
+        use std::f32::consts::PI;
+        // Raised-cosine bell over [lo, hi], 1 at its centre.
+        let bell = |x: f32, lo: f32, hi: f32| {
+            if x <= lo || x >= hi {
+                0.0
+            } else {
+                0.5 - 0.5 * (2.0 * PI * (x - lo) / (hi - lo)).cos()
+            }
+        };
+        // Smooth step from 0 at `from` to 1 at `to` (either direction).
+        let ramp = |x: f32, from: f32, to: f32| {
+            let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+            0.5 - 0.5 * (PI * t).cos()
+        };
+        let amount = |v: f64| (v.clamp(-100.0, 100.0) / 100.0) as f32;
+        let mut x = x;
+        x += amount(self.blacks) * ramp(x, -3.5, -6.0);
+        x += 1.5 * amount(self.shadows) * bell(x, -5.5, 0.0);
+        x += 1.5 * amount(self.highlights) * bell(x, 0.0, 5.5);
+        x += amount(self.whites) * ramp(x, 1.5, 4.0);
+        x
+    }
+}
+
+/// Apply [`ToneAdjust`] to the scene's luminance, keeping each pixel's colour ratios.
+pub fn apply_tone(scene: &mut SceneImage, tone: &ToneAdjust) {
+    if tone.is_neutral() {
+        return;
+    }
+    let factor = |y: f32| {
+        if y <= 1e-6 {
+            1.0
+        } else {
+            let x = (y / 0.18).log2();
+            2f32.powf(tone.map_stops(x) - x).clamp(0.0, 64.0)
+        }
+    };
+    match scene {
+        SceneImage::Mono { y } => y.data_mut().par_iter_mut().for_each(|v| *v *= factor(*v)),
+        SceneImage::Rgb { r, g, b } => {
+            r.data_mut()
+                .par_iter_mut()
+                .zip(g.data_mut().par_iter_mut())
+                .zip(b.data_mut().par_iter_mut())
+                .for_each(|((r, g), b)| {
+                    let f = factor(0.2126 * *r + 0.7152 * *g + 0.0722 * *b);
+                    *r *= f;
+                    *g *= f;
+                    *b *= f;
+                });
+        }
+    }
 }
 
 /// Remove colour fringes along high-contrast edges.
@@ -245,6 +345,7 @@ impl Default for RawAdjust {
             rotation: 0,
             contrast: 0.0,
             defringe: 0.0,
+            tone: ToneAdjust::default(),
         }
     }
 }
@@ -588,6 +689,7 @@ impl RawPhoto {
         };
         let mut scene = scene;
         apply_contrast(&mut scene, adjust.contrast);
+        apply_tone(&mut scene, &adjust.tone);
         apply_defringe(&mut scene, adjust.defringe);
         let (flip, turns) = exif_transform(self.orientation);
         fd_io::transform(&scene, flip, (turns + adjust.rotation) % 4)
@@ -603,6 +705,7 @@ pub fn adjust_rendered(scene: &SceneImage, adjust: &RawAdjust) -> SceneImage {
         fd_io::scale(scene, 2f32.powf(adjust.exposure_ev as f32))
     };
     apply_contrast(&mut scaled, adjust.contrast);
+    apply_tone(&mut scaled, &adjust.tone);
     apply_defringe(&mut scaled, adjust.defringe);
     fd_io::transform(&scaled, false, adjust.rotation % 4)
 }
@@ -678,6 +781,12 @@ mod tests {
             rotation: 3,
             contrast: 25.0,
             defringe: 40.0,
+            tone: ToneAdjust {
+                highlights: -40.0,
+                shadows: 30.0,
+                whites: 10.0,
+                blacks: -5.0,
+            },
         };
         // Sidecars written before the contrast control load with contrast 0.
         let old: RawAdjust = serde_json::from_str(
@@ -686,6 +795,7 @@ mod tests {
         .unwrap();
         assert_eq!(old.contrast, 0.0);
         assert_eq!(old.defringe, 0.0);
+        assert!(old.tone.is_neutral());
         let json = serde_json::to_string(&a).unwrap();
         assert!(json.contains("\"mode\":\"custom\""), "{json}");
         let back: RawAdjust = serde_json::from_str(&json).unwrap();
@@ -739,6 +849,43 @@ mod tests {
     }
 
     #[test]
+    fn tone_moves_its_own_range_and_never_crosses_tones() {
+        let at = |t: ToneAdjust, x: f32| t.map_stops(x) - x;
+        let t = |h, s, w, b| ToneAdjust {
+            highlights: h,
+            shadows: s,
+            whites: w,
+            blacks: b,
+        };
+        // Mid-grey and far-away ranges stay put; each control moves its own range.
+        assert!(at(t(100.0, 0.0, 0.0, 0.0), 2.75) > 1.4);
+        assert!(at(t(100.0, 0.0, 0.0, 0.0), -3.0).abs() < 1e-6);
+        assert!(at(t(0.0, 100.0, 0.0, 0.0), -2.75) > 1.4);
+        assert!(at(t(0.0, 100.0, 0.0, 0.0), 2.0).abs() < 1e-6);
+        assert!((at(t(0.0, 0.0, -100.0, 0.0), 5.0) + 1.0).abs() < 1e-6);
+        assert!((at(t(0.0, 0.0, 0.0, 100.0), -7.0) - 1.0).abs() < 1e-6);
+        for c in [t(0.0, 0.0, 0.0, 0.0), t(100.0, 100.0, 100.0, 100.0)] {
+            assert!(at(c, 0.0).abs() < 0.02, "mid-grey moved {}", at(c, 0.0));
+        }
+        // Every combination of extremes keeps tones in order.
+        for h in [-100.0, 100.0] {
+            for s in [-100.0, 100.0] {
+                for w in [-100.0, 100.0] {
+                    for b in [-100.0, 100.0] {
+                        let tone = t(h, s, w, b);
+                        let mut last = f32::MIN;
+                        for i in 0..=1600 {
+                            let y = tone.map_stops(-10.0 + i as f32 * 0.0125);
+                            assert!(y > last, "not monotone at {h} {s} {w} {b}");
+                            last = y;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn contrast_pivots_on_mid_grey_and_keeps_colour_ratios() {
         let y = Plane::from_fn(3, 1, |x, _| [0.045, 0.18, 0.72][x]).unwrap();
         let mut scene = SceneImage::Mono { y };
@@ -779,6 +926,31 @@ mod tests {
         };
         assert_eq!((y.width(), y.height()), (2, 4));
         assert!((y.data().iter().copied().fold(0.0f32, f32::max) - 1.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn unsupported_errors_give_the_decoders_reason_and_only_fitting_advice() {
+        let he = RawFileError::Unsupported(
+            "Nikon High Efficiency NEF (HE / HE★, a JPEG XS-based codec with no public \
+             specification; shoot RAW Lossless compressed to edit the raw data)"
+                .into(),
+        )
+        .to_string();
+        assert!(
+            he.contains("High Efficiency") && !he.contains("Z camera"),
+            "{he}"
+        );
+        let table = RawFileError::Unsupported(
+            "Nikon compressed NEF without a linearization table (maker note 0x96)".into(),
+        )
+        .to_string();
+        assert!(
+            table.contains("uncompressed NEF from a Nikon Z camera"),
+            "{table}"
+        );
+        assert!(!table.contains("High Efficiency"), "{table}");
+        let other = RawFileError::Unsupported("float NEF".into()).to_string();
+        assert_eq!(other, "this raw variant isn't supported: float NEF");
     }
 
     fn exif_tag_make() -> fd_io::metadata::ExifTag {

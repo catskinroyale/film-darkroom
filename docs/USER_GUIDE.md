@@ -34,7 +34,7 @@ see its effect on the rest.
 ## Contents
 
 - [Installing](#installing) (and [update notices](#update-notices))
-- [Colour or black and white](#colour-or-black-and-white)
+- [Colour, black and white or pictorial](#colour-black-and-white-or-pictorial)
 - [The window](#the-window)
 - [Opening photos](#opening-photos)
 - [Preparing the image](#preparing-the-image)
@@ -42,6 +42,7 @@ see its effect on the rest.
 - [The Develop panel](#the-develop-panel)
 - [Black and white: development, push and pull](#black-and-white-development-push-and-pull)
 - [Colour: film, light and print](#colour-film-light-and-print)
+- [Pictorial: plates, prints and hand work](#pictorial-plates-prints-and-hand-work)
 - [Film compression](#film-compression)
 - [Grain](#grain)
 - [Checking detail at 100% and 200%](#checking-detail-at-100-and-200)
@@ -107,23 +108,27 @@ the Software Update window.
 The check sends nothing except the request itself, and nothing is downloaded or
 installed without you.
 
-## Colour or black and white
+## Colour, black and white or pictorial
 
-The **Colour | B&W** switch in the top bar (or **M**) chooses the process you're working
-in.
+The **Colour | B&W | Pictorial** switch in the top bar (or **M**, which steps through them)
+chooses the process you're working in.
 
-![Film Darkroom in colour: the doorway photo side by side, original and Portra 400, with colour style previews and the Film section](images/screenshot-colour-0.2.0.jpg)
+![Film Darkroom in colour: the doorway photo side by side, original and Portra 400, with colour style previews and the Film section](images/screenshot-colour-0.3.0.jpg)
 
-![Film Darkroom in black and white: the same photo side by side, original and Tri-X in D-76, with black-and-white style previews and the Development section](images/screenshot-bw-0.2.0.jpg)
+![Film Darkroom in black and white: the same photo side by side, original and Tri-X in D-76, with black-and-white style previews and the Development section](images/screenshot-bw-0.3.0.jpg)
+
+![Film Darkroom in pictorial: the same photo side by side, original and a warm platinum print inspired by Joseph T. Keiley, with print process previews, the Camera section and the Hand work section's Working choice](images/screenshot-pictorial-0.3.0.jpg)
 
 The switch decides:
 
 - which styles the **Style** picker, the **Styles** panel and the column of previews show;
 - which sections the **Develop** panel has (black and white: Film, Development, Film
-  compression, Grain, Print; colour: Film, Film compression, Light, Grain, Print);
-- what the export is: a greyscale or a colour file.
+  compression, Grain, Print; colour: Film, Film compression, Light, Grain, Print;
+  pictorial: Camera, Negative, Print, Hand work);
+- what the export is: a greyscale file (black and white) or a colour file (colour, and
+  pictorial, whose prints are platinum-black, brown, blue and so on).
 
-Each process keeps its own style, including unsaved changes, while you look at the other,
+Each process keeps its own style, including unsaved changes, while you look at another,
 and the app remembers the last style you used in each. The **Image** section, with your
 per-photo adjustments (exposure, white balance, rotation and so on), is shared: those
 settings belong to the photo, whichever process you print it with.
@@ -132,7 +137,7 @@ settings belong to the photo, whichever process you print it with.
 
 | Area | What it's for |
 |---|---|
-| **Top bar** | The sidebar icon (far left) shows or hides the folder tree, **Images** the strip under the photo, and **Colour / B&W** chooses the process. The theme icon (far right) steps through **Auto**, **Light** and **Dark**. |
+| **Top bar** | The sidebar icon (far left) shows or hides the folder tree, **Images** the strip under the photo, and **Colour / B&W / Pictorial** chooses the process. The theme icon (far right) steps through **Auto**, **Light** and **Dark**. |
 | **Folders** (left) | A tree of folders: choose the one you're working in. |
 | **Image** (centre) | The selected photo rendered with the current style, or compared with the original. |
 | **Toolbar** (under the photo) | A grid icon that shows or hides the style column, then icons for the **Treated**, **Side by side** and **Original** views, **Detail 1:1** (magnifying glass), and a book that shows or hides the file name and capture details. |
@@ -247,6 +252,17 @@ contrast where the look calls for it.
 - **Slides:** Ektachrome E100, Velvia 50, Provia 100F.
 - **Prints:** a neutral scan, Endura and Crystal Archive paper, 2383 and 3513 print film.
 
+**Pictorial** styles come in **Print processes**, **Pictorialists** and **My styles**:
+
+- **Print processes:** platinum (also with a soft-focus lens), palladium, salt print,
+  cyanotype (also with a brushed border), Van Dyke brown, gum bichromate in three coats,
+  gum over platinum, carbon, bromoil and photogravure, each on its usual paper.
+- **Pictorialists:** looks inspired by Edward Steichen, Gertrude Käsebier, Clarence H.
+  White, Robert Demachy, Heinrich Kühn, Peter Henry Emerson, Frederick H. Evans and
+  Joseph T. Keiley. They are interpretations
+  of the look; what is recorded about each, and what is guesswork, is in
+  `docs/research/pictorialist-presets.md`.
+
 ## The Develop panel
 
 Below the style picker, the Develop panel has the Image section and then the process's
@@ -263,6 +279,10 @@ sections:
 | Both | **Grain** | Size, amount, roughness; Film's grain, Randomise, New pattern | |
 | B&W | **Print** | Paper, paper grade, print exposure, preflash | |
 | Colour | **Print** | Print stock, print exposure, printer lights, film's lab look | |
+| Pictorial | **Camera** | Plate, plate size, exposure, soft-focus lens (softness, glow size) | |
+| Pictorial | **Negative** | Contrast, relative to a negative made for the process | |
+| Pictorial | **Print** | Process, colour, gum coats, print exposure, paper, texture | **Tone curve** |
+| Pictorial | **Hand work** | Working, burn edges, brushwork, diffusion, coated border, New pattern | |
 
 Changes show in the image straight away. They change a *draft* of the selected style; see
 [Saving and managing styles](#saving-and-managing-styles) to keep them.
@@ -334,10 +354,79 @@ may want a softer paper grade, as in the darkroom.
 Slides have no print: the colour sliders become colour-compensating filters on the camera,
 and print exposure becomes light-box brightness.
 
+## Pictorial: plates, prints and hand work
+
+Pictorialism (roughly 1885–1915) made photographs look made by hand: soft focus,
+hand-coated papers, printing processes chosen for their colour and surface, and work in
+the darkroom. Every plate, process and paper here is **illustrative**: shaped by what is
+known of each process, with numbers chosen by eye.
+
+### Camera
+
+- **Plate**: what colours the plate sees. *Blue*-sensitive plates (collodion, the first
+  dry plates) turn reds black and skies white; *Ortho*chromatic, the usual Pictorialist
+  plate, is blind to red; *Pan*chromatic sees roughly as the eye does.
+- **Format**: plate size, 4×5 to 11×14 inches. Plates were contact printed, so this is
+  also the print's size: a bigger plate makes the paper's texture finer against the
+  picture.
+- **Exposure**: changes the negative's character, not the print's brightness (the print
+  is still timed for mid-grey): more lifts the shadows, less leaves them empty.
+- **Soft-focus lens**: **Softness** is how much light forms a glow round the sharp image;
+  **Glow size** how far it spreads. Highlights bleed into shadows, as with the
+  uncorrected lenses Pictorialists favoured.
+
+### Negative
+
+**Contrast** is relative to a negative made for the chosen process: platinum and salt
+want dense, long-range negatives, a single gum coat a thin one. The readout compares the
+negative's density range with what the print needs.
+
+### Print
+
+- **Process**: platinum, palladium, salt print, cyanotype, Van Dyke brown, gum
+  bichromate, gum over platinum, carbon, bromoil or photogravure. Each has its own tonal
+  scale, blacks and surface; choosing one also picks its usual paper. Mid-grey prints as
+  a mid-tone on every process.
+- **Colour**: the developer, toner, pigment or ink (for example cool or warm platinum,
+  untoned or gold-toned salt, Prussian blue or tea-toned cyanotype, gum pigments).
+- **Gum coats** (gum processes): coats printed one over another, each with less
+  exposure. One coat is pale and short; more deepen the shadows.
+- **Print exposure**: darker or lighter than the timed print.
+- **Paper** and **Texture**: the sheet's colour and tooth, and how strongly it shows.
+- **Tone curve**: print density against scene stops, with a strip of the print's colours
+  from shadow to highlight.
+
+### Hand work
+
+- **Working**: how the print was developed and worked by hand, as Pictorialists did:
+  - *Gum*: **Brushed** (worked under water with a sponge, soft brush or water jet:
+    highlights and mid-tones lifted in cross-hatched sweeps, the tips of the paper grain
+    abraded; shadows are hard to lift), **Floated** (left to clear on still water: even,
+    grain showing) or **Running** (the gum allowed to run: soft pools, a watercolour
+    feel).
+  - *Platinum and palladium*: **Tray developed** (left alone) or **Glycerine, brushed**
+    (development held back and areas brought out with a brush: a wash drawing).
+  - *Bromoil*: **Hard ink** (granular stipple) or **Soft ink** (finer and mistier).
+
+  The marks fall by tone and paper, not by the picture's shapes: local work on chosen
+  areas isn't possible yet.
+- **Burn edges**: extra exposure towards the edges and corners, leading the eye inward.
+- **Brushwork**: how strong the working's marks are, relative to their usual amount. 0
+  is perfectly even.
+- **Diffusion**: gauze or celluloid between negative and paper while printing. Unlike
+  the lens, it spreads the *shadows* into the highlights: a darker softness.
+- **Coated border**: the sensitiser brushed on short of the edges, leaving ragged brush
+  marks and bare paper.
+- **New pattern**: another sheet: a new random paper, brush and border pattern.
+
+Press **D** and click the photo to see the paper and brushwork at 1:1; the texture is the
+same in the preview, the detail window and the export.
+
 ## Film compression
 
 Rolls the photo's highlights off towards the mid-tones, the way a negative keeps absorbing
-light where a sensor clips. Useful for bright windows, skies and lamps, in either process.
+light where a sensor clips. Useful for bright windows, skies and lamps, in colour and black
+and white.
 The curve shows scene stops in against stops out. It is off until you raise **Impact**.
 
 - **Impact**: how strongly highlights are pulled down. 0 is off.
@@ -492,7 +581,7 @@ software is recorded as Film Darkroom, and the recipe goes in the comment field.
 
 | Key | Action |
 |---|---|
-| **M** | Switch between colour and black and white |
+| **M** | Switch process: Colour → B&W → Pictorial |
 | **← → ↑ ↓** | Previous / next photo |
 | **C** | Treated → Side by side → Original |
 | **O** | Original on or off |
@@ -539,6 +628,7 @@ film render photo.NEF --style "Gold 200 · scan" --out gold.jpg
 film render photo.NEF --style "Tri-X · D-76" --push 2 --grade 3 --out trix.tif
 film render photo.NEF --film ektar-100 --print endura --ev 1 --edge 3000 --out ektar.tif
 film render photo.NEF --style "Portra 400 · scan" --compression 60 --out soft.jpg
+film render photo.NEF --style "Platinum" --film blue-sensitive --print gum --working running --out gum.jpg
 film sheet photo.NEF --process mono --out sheet.jpg     # every built-in style on one sheet
 film variations --input chart --out study/              # black-and-white process study (HTML)
 ```
@@ -557,7 +647,7 @@ mid-grey, which overexposes mostly dark scenes. Set **Exposure** by hand.
 **My JPEGs don't appear.** Turn on **JPEG** (or **TIFF/PNG**) in the image strip's header.
 
 **I can't find a style.** Styles are listed for the current process: switch with
-**Colour / B&W** (or **M**).
+**Colour / B&W / Pictorial** (or **M**).
 
 **Licences and version.** Film Darkroom ▸ About Film Darkroom shows the version, the
 project's licences and every third-party component.
