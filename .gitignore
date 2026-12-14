@@ -5,3 +5,6 @@ target/
 out/
 dist/
 __pycache__/
+
+# macOS Finder metadata
+.DS_Store
